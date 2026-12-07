@@ -9,7 +9,7 @@ Primarily tracks top performers from https://github.com/AlexsJones/llmfit for Nv
 This project uses a **shared library pattern** for DRY (Don't Repeat Yourself) code organization:
 
 - **`scripts/`** — user-facing entrypoints: one `model-*.sh` runner per model, plus the `test-query*.sh` smoke-test tools
-- **`libexec/`** — internals, never called directly: `runner-lib.sh` (shared library every runner sources) and `system-one-server.py` (the scorer service)
+- **`libexec/`** — internals, never called directly: `runner-lib.sh` (shared library every runner sources), `tool-calling-scan.py` (metadata-only tool-calling preflight), and `system-one-server.py` (the scorer service)
 - **`tests/`** — smoke tests for endpoints the generic test-query tools can't exercise (e.g. `test-system-one.sh` for the scorer)
 
 ### Why Shell Library Instead of Ansible?
@@ -91,6 +91,29 @@ GPU_MEMORY_UTILIZATION=0.95 ./scripts/model-chat.sh
 # Tensor parallel size (for multi-GPU)
 TENSOR_PARALLEL_SIZE=2 ./scripts/model-chat.sh
 ```
+
+### Tool-Calling Preflight
+
+Chat-model runners built on the shared runner library scan Hugging Face
+metadata before downloading weights or starting the runtime. The scan inspects
+the model chat template (including HF-extracted GGUF metadata where available)
+for tool-call support, warns when support is missing or unknown, and selects
+the matching tool-call parser for SGLang, vLLM, and vllm-mlx when the wire
+format is recognized.
+
+Audit the current model choices without launching anything:
+
+```bash
+./scripts/check-tool-calling.sh          # table for scripts/model-*.sh defaults
+./scripts/check-tool-calling.sh --json   # machine-readable output
+./scripts/check-tool-calling.sh Qwen/Qwen3-Coder-Next-FP8
+```
+
+Use `HUGGING_FACE_HUB_TOKEN` (or `HF_TOKEN`) for gated/private repos; the
+scanner reads the repo-root `.env` as well as the process environment. The
+scan is metadata-only and does not download model weights. The audit covers
+all `scripts/model-*.sh` chat-model defaults, including legacy direct-Docker
+scripts that predate the shared runner library.
 
 ### Running Multiple Models Simultaneously
 
@@ -201,6 +224,11 @@ All scripts support these environment variables:
 - `KV_CACHE_DTYPE` - KV cache quantization dtype (default: empty/BF16). Set to `fp8` to enable FP8 KV cache, which halves KV cache memory and doubles concurrent session capacity with minimal quality impact. See [`internal-docs/guides/fp8-kv-cache.md`](internal-docs/guides/fp8-kv-cache.md).
 - `HUGGING_FACE_HUB_TOKEN` - HF token for private models (loaded from `.env`)
 - `OTLP_TRACES_ENDPOINT` - OTLP endpoint for OpenTelemetry tracing (e.g. `http://openlit:4318`). When set, vLLM gets `--otlp-traces-endpoint` and accepts incoming `traceparent` headers for distributed tracing with LiteLLM. Empty/unset = tracing disabled.
+- `TOOL_CALLING_SCAN` - Tool-calling preflight mode: `warn` (default), `require` (fail before launch unless support is proven), or `off`.
+- `TOOL_CALLING_AUTOCONFIGURE` - Set to `0`/`off`/`false`/`no` to scan without injecting runtime parser flags.
+- `TOOL_CALL_PARSER` - Explicit parser override for SGLang, vLLM, and vllm-mlx. When unset, the preflight selects one from the detected wire format.
+- `TOOL_CALLING_SCAN_REPO` - Scan a different Hugging Face repo than `$ACCT/$MODEL` (useful when a quant repo omits the upstream chat template).
+- `TOOL_SCAN_TIMEOUT` - Metadata request timeout in seconds (default: 5 during launch preflight, 15 for the standalone scanner).
 
 ### Strata Environment Variables (`RUNTIME=strata`)
 

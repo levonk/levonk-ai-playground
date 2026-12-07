@@ -40,6 +40,7 @@ configure_model() {
       RUNTIME="${RUNTIME:-strata}"
       STRATA_FAMILY="${STRATA_FAMILY:-nvfp4}"
       STRATA_PACK="${STRATA_PACK:-nvfp4}"
+      TOOL_CALLING_SCAN_REPO="${TOOL_CALLING_SCAN_REPO:-Qwen/Qwen3.8-Flash-Next}"
       ;;
     apple-silicon)
       ACCT="${ACCT:-mlx-community}"
