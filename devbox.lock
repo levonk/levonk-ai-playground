@@ -48,8 +48,8 @@
       "resolved": "github:AlexsJones/llmfit/051bbbc284fb30e80ca48249409f9fddef502556?lastModified=1779264395&narHash=sha256-MBvRJpmlWaabqzNAMBZHyX4KoSF7IfHkZ3MnSSQrqfU%3D"
     },
     "github:NixOS/nixpkgs/nixpkgs-unstable": {
-      "last_modified": "2026-12-01T11:01:33Z",
-      "resolved": "github:NixOS/nixpkgs/0239e8531fa85b5e6c75eb4bac462c20a9aae230?lastModified=1796122893&narHash=sha256-yWdn0ZJynCd2MH6Phnh4CBRNBgvkEQt07eGAvPh0yQ8%3D"
+      "last_modified": "2026-12-03T14:10:04Z",
+      "resolved": "github:NixOS/nixpkgs/9166c1c574e359658c018c4a8a852ded7e553a18?lastModified=1796307004&narHash=sha256-sIqF3AGEo0BfrfsKxVQ5jdtEAwMInffjfJ5QCdL83lw%3D"
     },
     "github:kunchenguid/treehouse": {
       "last_modified": "2026-11-30T20:01:39Z",
