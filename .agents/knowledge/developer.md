@@ -89,8 +89,8 @@ model script and confirm the vLLM server responds via `test-query.sh`.
 
 ## Key Directories
 
-- `scripts/` — user-facing entrypoints: all `model-*.sh` runners and the `test-query*.sh` tools
-- `libexec/` — internals never called directly: `runner-lib.sh` (shared library) and `system-one-server.py` (scorer service)
+- `scripts/` — user-facing entrypoints: all `model-*.sh` runners, the `test-query*.sh` tools, and `check-tool-calling.sh`
+- `libexec/` — internals never called directly: `runner-lib.sh` (shared library), `tool-calling-scan.py` (metadata-only tool-calling scanner), and `system-one-server.py` (scorer service)
 - `tests/` — endpoint-specific smoke tests (e.g. `test-system-one.sh` for the non-chat scorer)
 - `.agents/workflow/` — workflow pointers (e.g., the git-repository-management skill trigger)
 - `.agents/knowledge/` — this developer guide
@@ -100,8 +100,9 @@ model script and confirm the vLLM server responds via `test-query.sh`.
 ## Key Files
 
 **Scripts:**
-- `libexec/runner-lib.sh` — shared library; every `scripts/model-*.sh` sources this. Provides `load_env`, `check_prerequisites`, `setup_huggingface`, `clear_caches`, `stop_existing_container`, `run_container`
-- `scripts/model-*.sh` — one runner per model. Sets `ACCT`, `MODEL`, `HOST_PORT`, optional vLLM flags, then calls `run_container`
+- `libexec/runner-lib.sh` — shared library; modern `scripts/model-*.sh` runners source this. Provides `load_env`, `check_prerequisites`, `setup_huggingface`, `clear_caches`, `stop_existing_container`, `run_container`, and the tool-calling preflight hook
+- `libexec/tool-calling-scan.py` / `scripts/check-tool-calling.sh` — metadata-only HF scan for chat-template tool support and runtime parser selection
+- `scripts/model-*.sh` — one runner per model. Sets `ACCT`, `MODEL`, `HOST_PORT`, optional runtime flags, then calls `run_container`
 - `scripts/test-query.sh` — auto-discovers Docker LLM containers and POSTs an OpenAI-style chat completion to each
 - `scripts/test-query-local.sh` — targets a single remote OpenAI-compatible endpoint (no Docker discovery)
 - `tests/test-system-one.sh` — smoke-tests the System One scorer's `/score` endpoint

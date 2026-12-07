@@ -70,6 +70,8 @@ set -euo pipefail
 SGLANG_IMAGE="lmsysorg/sglang:v0.5.23-cu130"
 VLLM_IMAGE="nvcr.io/nvidia/vllm:26.04-py3"
 
+RUNNER_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # FreeToken and MLX are native Python — no Docker image.
 # Pin to a specific PyPI version or git tag in the model script or .env.
 FREETOKEN_VERSION="${FREETOKEN_VERSION:-}"
@@ -220,6 +222,9 @@ load_env() {
 # Check prerequisites
 check_prerequisites() {
   resolve_runtime
+  if [ -n "${ACCT:-}" ] && [ -n "${MODEL:-}" ]; then
+    preflight_tool_calling "$ACCT" "$MODEL"
+  fi
   local missing=()
 
   # Docker-based runtimes (sglang, vllm) need docker + sudo
@@ -340,6 +345,130 @@ stop_existing_container() {
   fi
 }
 
+runtime_args_contain() {
+  local needle="$1"
+  shift
+  local arg
+  for arg in "$@"; do
+    if [ "$arg" = "$needle" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+preflight_tool_calling() {
+  local account="$1"
+  local model="$2"
+  local mode="${TOOL_CALLING_SCAN:-warn}"
+  local scan_repo="${TOOL_CALLING_SCAN_REPO:-$account/$model}"
+  local scan_key="${RUNTIME:-unknown}:$scan_repo"
+
+  if [ "${TOOL_CALLING_PREFLIGHT_DONE:-}" = "$scan_key" ]; then
+    return 0
+  fi
+
+  case "$mode" in
+    off|false|0)
+      return 0
+      ;;
+    warn|require)
+      ;;
+    *)
+      echo "Warning: unknown TOOL_CALLING_SCAN='$mode'; using 'warn'." >&2
+      mode="warn"
+      ;;
+  esac
+
+  TOOL_CALLING_PREFLIGHT_DONE="$scan_key"
+  if ! command -v python3 >/dev/null 2>&1; then
+    if [ "$mode" = "require" ]; then
+      echo "Error: TOOL_CALLING_SCAN=require but python3 is unavailable." >&2
+      exit 1
+    fi
+    echo "Warning: python3 unavailable; skipping tool-calling preflight scan." >&2
+    return 0
+  fi
+
+  local scanner="$RUNNER_LIB_DIR/tool-calling-scan.py"
+  if [ ! -f "$scanner" ]; then
+    if [ "$mode" = "require" ]; then
+      echo "Error: tool-calling scanner missing: $scanner" >&2
+      exit 1
+    fi
+    echo "Warning: tool-calling scanner missing; skipping preflight scan." >&2
+    return 0
+  fi
+
+  local scan_output
+  if ! scan_output="$(python3 "$scanner" --timeout "${TOOL_SCAN_TIMEOUT:-5}" --shell "$scan_repo" 2>/dev/null)"; then
+    if [ "$mode" = "require" ]; then
+      echo "Error: tool-calling preflight scan failed for $scan_repo." >&2
+      exit 1
+    fi
+    echo "Warning: tool-calling preflight scan failed for $scan_repo; continuing without parser autoconfiguration." >&2
+    return 0
+  fi
+
+  local scan_status="unknown"
+  local scan_format="unknown"
+  local scan_error=""
+  local scan_model_type=""
+  local parser_vllm=""
+  local parser_sglang=""
+  local parser_mlx=""
+  local key value
+  while IFS='=' read -r key value; do
+    case "$key" in
+      TOOL_SCAN_STATUS) scan_status="$value" ;;
+      TOOL_SCAN_FORMAT) scan_format="$value" ;;
+      TOOL_SCAN_ERROR) scan_error="$value" ;;
+      TOOL_SCAN_MODEL_TYPE) scan_model_type="$value" ;;
+      TOOL_CALL_PARSER_VLLM) parser_vllm="$value" ;;
+      TOOL_CALL_PARSER_SGLANG) parser_sglang="$value" ;;
+      TOOL_CALL_PARSER_MLX) parser_mlx="$value" ;;
+    esac
+  done <<< "$scan_output"
+
+  if [ "$scan_status" != "yes" ]; then
+    local detail="no tool-aware chat-template evidence"
+    [ -n "$scan_error" ] && detail="$scan_error"
+    if [ "$mode" = "require" ]; then
+      echo "Error: TOOL_CALLING_SCAN=require: $scan_repo does not prove tool-calling support ($detail)." >&2
+      exit 1
+    fi
+    echo "Warning: tool-calling preflight for $scan_repo: $detail; launching without parser autoconfiguration." >&2
+    return 0
+  fi
+
+  local selected_parser=""
+  case "$RUNTIME" in
+    sglang) selected_parser="$parser_sglang" ;;
+    vllm)   selected_parser="$parser_vllm" ;;
+    mlx)    selected_parser="$parser_mlx" ;;
+  esac
+
+  echo "Tool-calling preflight: $scan_repo supports tools (format: $scan_format, model type: ${scan_model_type:-unknown})."
+  case "$RUNTIME" in
+    freetoken|strata)
+      echo "Tool-calling preflight: $RUNTIME handles tool-call parsing from the model/template."
+      return 0
+      ;;
+  esac
+  case "${TOOL_CALLING_AUTOCONFIGURE:-1}" in
+    0|off|false|no)
+      return 0
+      ;;
+  esac
+
+  if [ -z "${TOOL_CALL_PARSER:-}" ] && [ -n "$selected_parser" ]; then
+    TOOL_CALL_PARSER="$selected_parser"
+    echo "Tool-calling preflight: enabling $RUNTIME parser '$TOOL_CALL_PARSER'."
+  elif [ -z "$selected_parser" ]; then
+    echo "Warning: no known $RUNTIME parser for wire format '$scan_format'; the endpoint may not expose structured tool_calls." >&2
+  fi
+}
+
 # =============================================================================
 # Dispatcher — routes to the selected runtime
 # =============================================================================
@@ -356,6 +485,7 @@ stop_existing_container() {
 # or run_native() directly instead of using this dispatcher.
 run_container() {
   resolve_runtime
+  preflight_tool_calling "$1" "$2"
   case "$RUNTIME" in
     sglang)
       run_sglang_container "$@"
@@ -431,6 +561,11 @@ run_sglang_container() {
     kv_args+=(--kv-cache-dtype "$kv_cache_dtype")
   fi
 
+  local -a tool_args=()
+  if [ -n "${TOOL_CALL_PARSER:-}" ] && ! runtime_args_contain "--tool-call-parser" "${additional_args[@]}"; then
+    tool_args+=(--tool-call-parser "$TOOL_CALL_PARSER")
+  fi
+
   docker run --rm --gpus all -p "$host_port:8000" \
     --ipc=host \
     --shm-size 32g \
@@ -451,6 +586,7 @@ run_sglang_container() {
     --mem-fraction-static "$gpu_memory_utilization" \
     "${otel_args[@]}" \
     "${kv_args[@]}" \
+    "${tool_args[@]}" \
     "${additional_args[@]}" \
     --model-path "$account/$model"
 }
@@ -511,6 +647,15 @@ run_vllm_container() {
     kv_args+=(--kv-cache-dtype "$kv_cache_dtype")
   fi
 
+  local -a tool_args=()
+  if { [ -n "${TOOL_CALL_PARSER:-}" ] || runtime_args_contain "--tool-call-parser" "${additional_args[@]}"; } &&
+     ! runtime_args_contain "--enable-auto-tool-choice" "${additional_args[@]}"; then
+    tool_args+=(--enable-auto-tool-choice)
+  fi
+  if [ -n "${TOOL_CALL_PARSER:-}" ] && ! runtime_args_contain "--tool-call-parser" "${additional_args[@]}"; then
+    tool_args+=(--tool-call-parser "$TOOL_CALL_PARSER")
+  fi
+
   docker run --rm --gpus all -p "$host_port:8000" \
     --ipc=host \
     --ulimit memlock=-1 \
@@ -534,6 +679,7 @@ run_vllm_container() {
     --max-num-batched-tokens "$max_num_batched_tokens" \
     "${otel_args[@]}" \
     "${kv_args[@]}" \
+    "${tool_args[@]}" \
     "${additional_args[@]}" \
     --model "$account/$model"
 }
@@ -760,9 +906,19 @@ run_mlx() {
     mlx_args+=(--continuous-batching)
   fi
 
+  local -a tool_args=()
+  if { [ -n "${TOOL_CALL_PARSER:-}" ] || runtime_args_contain "--tool-call-parser" "${additional_args[@]}"; } &&
+     ! runtime_args_contain "--enable-auto-tool-choice" "${additional_args[@]}"; then
+    tool_args+=(--enable-auto-tool-choice)
+  fi
+  if [ -n "${TOOL_CALL_PARSER:-}" ] && ! runtime_args_contain "--tool-call-parser" "${additional_args[@]}"; then
+    tool_args+=(--tool-call-parser "$TOOL_CALL_PARSER")
+  fi
+
   vllm-mlx serve \
     --port "$host_port" \
     "${mlx_args[@]}" \
+    "${tool_args[@]}" \
     "${additional_args[@]}" \
     "$account/$model"
 }
