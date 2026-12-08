@@ -56,20 +56,20 @@
       "resolved": "github:kunchenguid/treehouse/eded292257cdebbf2f26a7ff6a45526277d38653?lastModified=1796068899&narHash=sha256-hHhAGtv5bWwh%2BQn6FuKOQJyXoP6HQDsgmxHLby96KG0%3D"
     },
     "github:levonk/levonk-packages#bundle-rtk-cloud": {
-      "last_modified": "2026-08-20T23:21:19Z",
-      "resolved": "github:levonk/levonk-packages/402fc5d1d31cc8a2ee844b8051f0bd1c7b42cf30?lastModified=1787268079&narHash=sha256-urUkdn4d8XUltJixgrOsRPQ6Ewvk2LRHMcr8yluZXoA%3D#bundle-rtk-cloud"
+      "last_modified": "2026-12-06T17:32:03Z",
+      "resolved": "github:levonk/levonk-packages/b5972ce05d3fded149d22e6d824411e581978ba3?lastModified=1796578323&narHash=sha256-gWN8KyLzhCqyZ%2B3ULE0%2BpbH5V61zvtWwmv3To5zyj1A%3D#bundle-rtk-cloud"
     },
     "github:levonk/levonk-packages#bundle-rtk-core": {
-      "last_modified": "2026-08-20T23:21:19Z",
-      "resolved": "github:levonk/levonk-packages/402fc5d1d31cc8a2ee844b8051f0bd1c7b42cf30?lastModified=1787268079&narHash=sha256-urUkdn4d8XUltJixgrOsRPQ6Ewvk2LRHMcr8yluZXoA%3D#bundle-rtk-core"
+      "last_modified": "2026-12-06T17:32:03Z",
+      "resolved": "github:levonk/levonk-packages/b5972ce05d3fded149d22e6d824411e581978ba3?lastModified=1796578323&narHash=sha256-gWN8KyLzhCqyZ%2B3ULE0%2BpbH5V61zvtWwmv3To5zyj1A%3D#bundle-rtk-core"
     },
     "github:levonk/levonk-packages#devbox-rtk-nodejs-pnpm-force": {
-      "last_modified": "2026-08-20T23:21:19Z",
-      "resolved": "github:levonk/levonk-packages/402fc5d1d31cc8a2ee844b8051f0bd1c7b42cf30?lastModified=1787268079&narHash=sha256-urUkdn4d8XUltJixgrOsRPQ6Ewvk2LRHMcr8yluZXoA%3D#devbox-rtk-nodejs-pnpm-force"
+      "last_modified": "2026-12-06T17:32:03Z",
+      "resolved": "github:levonk/levonk-packages/b5972ce05d3fded149d22e6d824411e581978ba3?lastModified=1796578323&narHash=sha256-gWN8KyLzhCqyZ%2B3ULE0%2BpbH5V61zvtWwmv3To5zyj1A%3D#devbox-rtk-nodejs-pnpm-force"
     },
     "github:levonk/levonk-packages#devbox-rtk-python-uv-force": {
-      "last_modified": "2026-08-20T23:21:19Z",
-      "resolved": "github:levonk/levonk-packages/402fc5d1d31cc8a2ee844b8051f0bd1c7b42cf30?lastModified=1787268079&narHash=sha256-urUkdn4d8XUltJixgrOsRPQ6Ewvk2LRHMcr8yluZXoA%3D#devbox-rtk-python-uv-force"
+      "last_modified": "2026-12-06T17:32:03Z",
+      "resolved": "github:levonk/levonk-packages/b5972ce05d3fded149d22e6d824411e581978ba3?lastModified=1796578323&narHash=sha256-gWN8KyLzhCqyZ%2B3ULE0%2BpbH5V61zvtWwmv3To5zyj1A%3D#devbox-rtk-python-uv-force"
     },
     "github:levonk/smartfo": {
       "last_modified": "2026-08-20T23:25:05Z",
