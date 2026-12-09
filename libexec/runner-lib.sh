@@ -274,17 +274,43 @@ check_prerequisites() {
   fi
 }
 
+# Resolve the Hugging Face token. huggingface_hub accepts both HF_TOKEN and
+# HUGGING_FACE_HUB_TOKEN, while newer tooling often uses HF_TOKEN; accept all
+# common spellings locally and normalize them into containers.
+hf_token() {
+  printf '%s' "${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-${HF_HUB_TOKEN:-}}}"
+}
+
+# HF_ENV_ARGS is populated by build_hf_env_args() for docker run commands.
+# Bash cannot return arrays directly, so this small helper uses a library-local
+# global rather than duplicating token fallback logic in every runtime.
+HF_ENV_ARGS=()
+build_hf_env_args() {
+  HF_ENV_ARGS=()
+  local token
+  token="$(hf_token)"
+  if [ -n "$token" ]; then
+    HF_ENV_ARGS+=(
+      -e "HF_TOKEN=$token"
+      -e "HUGGING_FACE_HUB_TOKEN=$token"
+      -e "HF_HUB_TOKEN=$token"
+    )
+  fi
+}
+
 # Authorize with Hugging Face if token is provided
 setup_huggingface() {
-  if [ -n "${HUGGING_FACE_HUB_TOKEN:-}" ]; then
+  local token
+  token="$(hf_token)"
+  if [ -n "$token" ]; then
     if command -v hf >/dev/null 2>&1; then
       echo "Logging into Hugging Face..."
-      hf auth login --token "$HUGGING_FACE_HUB_TOKEN"
+      hf auth login --token "$token"
     else
       echo "Warning: huggingface-cli (hf) not found. Skipping HF login."
     fi
   else
-    echo "Warning: HUGGING_FACE_HUB_TOKEN not set. Model download may fail if private."
+    echo "Warning: no Hugging Face token set (HUGGING_FACE_HUB_TOKEN, HF_TOKEN, or HF_HUB_TOKEN). Model download may be rate-limited or fail if private."
   fi
 }
 
@@ -566,6 +592,9 @@ run_sglang_container() {
     tool_args+=(--tool-call-parser "$TOOL_CALL_PARSER")
   fi
 
+  build_hf_env_args
+  local nvidia_smi_shim="$RUNNER_LIB_DIR/nvidia-smi-unified-memory-shim.sh"
+
   docker run --rm --gpus all -p "$host_port:8000" \
     --ipc=host \
     --shm-size 32g \
@@ -573,12 +602,12 @@ run_sglang_container() {
     --ulimit stack=67108864 \
     -v "$local_cache_dir/huggingface:$container_cache_dir/huggingface" \
     -v "$local_cache_dir/sglang:$container_cache_dir/sglang" \
-    -e "HF_TOKEN=${HUGGING_FACE_HUB_TOKEN:-}" \
-    -e "HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN:-}" \
+    -v "$nvidia_smi_shim:/opt/sglang/bin/nvidia-smi:ro" \
+    "${HF_ENV_ARGS[@]}" \
     "${otel_env[@]}" \
     --name "$model" \
     "$SGLANG_IMAGE" \
-    python3 -m sglang.launch_server \
+    sglang serve --model-type llm \
     --host 0.0.0.0 \
     --port 8000 \
     --trust-remote-code \
@@ -656,6 +685,8 @@ run_vllm_container() {
     tool_args+=(--tool-call-parser "$TOOL_CALL_PARSER")
   fi
 
+  build_hf_env_args
+
   docker run --rm --gpus all -p "$host_port:8000" \
     --ipc=host \
     --ulimit memlock=-1 \
@@ -665,7 +696,7 @@ run_vllm_container() {
     -v "$local_cache_dir/torch_extensions:$container_cache_dir/torch_extensions" \
     -v "$local_cache_dir/vllm:$container_cache_dir/vllm" \
     -v "$local_cache_dir/flashinfer:$container_cache_dir/flashinfer" \
-    -e "HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN:-}" \
+    "${HF_ENV_ARGS[@]}" \
     -e "VLLM_USE_FLASHINFER_MOE_FP16=${flashinfer_moe}" \
     -e "VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=${memory_profiler_cuda}" \
     "${otel_env[@]}" \
@@ -948,11 +979,13 @@ run_mlx() {
 #        have a default ENTRYPOINT/CMD)
 #
 # Environment variables:
-#   CUSTOM_CONTAINER_PORT  — internal container port (default: 8880 for TTS,
-#                            9000 for STT; set in the model script)
-#   CUSTOM_IMAGE           — override the image from the model script
-#   LOCAL_CACHE_DIR        — host cache directory (same as LLM runners)
-#   CONTAINER_CACHE_DIR    — container cache directory (same as LLM runners)
+#   CUSTOM_CONTAINER_PORT      — internal container port (default: 8880 for TTS,
+#                                9000 for STT; set in the model script)
+#   CUSTOM_IMAGE               — override the image from the model script
+#   CUSTOM_CONTAINER_ENV_VARS  — space-separated allowlist of environment
+#                                variable names to pass into the container
+#   LOCAL_CACHE_DIR            — host cache directory (same as LLM runners)
+#   CONTAINER_CACHE_DIR        — container cache directory (same as LLM runners)
 #
 # On Apple Silicon, this function falls back to running without --gpus
 # (Docker on Mac doesn't support GPU passthrough; TTS/STT models are small
@@ -985,6 +1018,25 @@ run_custom_container() {
     echo "TTS/STT models are small enough for CPU inference on most hardware."
   fi
 
+  build_hf_env_args
+
+  # Pass only explicitly allowlisted service configuration into the container.
+  # Iterating over the whole host environment would leak unrelated secrets.
+  local -a custom_env_args=()
+  local env_name
+  # shellcheck disable=SC2086 # Intentional word splitting: this is a simple space-separated allowlist.
+  for env_name in ${CUSTOM_CONTAINER_ENV_VARS:-}; do
+    case "$env_name" in
+      ''|*[!A-Za-z0-9_]*|[0-9]*)
+        echo "Warning: ignoring invalid CUSTOM_CONTAINER_ENV_VARS entry '$env_name'." >&2
+        continue
+        ;;
+    esac
+    if [ -n "${!env_name:-}" ]; then
+      custom_env_args+=(-e "$env_name=${!env_name}")
+    fi
+  done
+
   # Build the docker run command with common boilerplate.
   # The HF cache volume lets the container reuse downloaded models
   # instead of re-downloading on every start.
@@ -998,8 +1050,8 @@ run_custom_container() {
     --ulimit memlock=-1 \
     --ulimit stack=67108864 \
     -v "$local_cache_dir/huggingface:$container_cache_dir/huggingface" \
-    -e "HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN:-}" \
-    -e "HF_TOKEN=${HUGGING_FACE_HUB_TOKEN:-}" \
+    "${HF_ENV_ARGS[@]}" \
+    "${custom_env_args[@]}" \
     --name "$container_name" \
     "$image" \
     "${cmd[@]}"

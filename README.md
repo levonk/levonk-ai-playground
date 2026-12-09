@@ -222,7 +222,7 @@ All scripts support these environment variables:
 - `GPU_MEMORY_UTILIZATION` - GPU memory utilization ratio (default: 0.90)
 - `MAX_NUM_BATCHED_TOKENS` - Maximum batched tokens (default: 32768)
 - `KV_CACHE_DTYPE` - KV cache quantization dtype (default: empty/BF16). Set to `fp8` to enable FP8 KV cache, which halves KV cache memory and doubles concurrent session capacity with minimal quality impact. See [`internal-docs/guides/fp8-kv-cache.md`](internal-docs/guides/fp8-kv-cache.md).
-- `HUGGING_FACE_HUB_TOKEN` - HF token for private models (loaded from `.env`)
+- `HUGGING_FACE_HUB_TOKEN` - HF token for private models and higher Hub rate limits (loaded from `.env`); `HF_TOKEN` or `HF_HUB_TOKEN` are also accepted and normalized into Docker containers
 - `OTLP_TRACES_ENDPOINT` - OTLP endpoint for OpenTelemetry tracing (e.g. `http://openlit:4318`). When set, vLLM gets `--otlp-traces-endpoint` and accepts incoming `traceparent` headers for distributed tracing with LiteLLM. Empty/unset = tracing disabled.
 - `TOOL_CALLING_SCAN` - Tool-calling preflight mode: `warn` (default), `require` (fail before launch unless support is proven), or `off`.
 - `TOOL_CALLING_AUTOCONFIGURE` - Set to `0`/`off`/`false`/`no` to scan without injecting runtime parser flags.
@@ -252,12 +252,16 @@ Strata is a native CLI engine (no Docker) with a tuned DGX Spark build — see
 - `TTS_CONTAINER_NAME` - Container name for TTS (default: `kokoro-tts`)
 - `STT_CONTAINER_NAME` - Container name for STT (default: `whisper-stt`)
 - `CUSTOM_CONTAINER_PORT` - Internal container port (auto-set by TTS/STT scripts)
+- `CUSTOM_CONTAINER_ENV_VARS` - Space-separated allowlist of additional environment variable names to pass into a custom container (auto-set by the TTS/STT scripts)
 - `CUSTOM_IMAGE` - Override any custom container image (generic override)
 - `KOKORO_LOCAL_ONLY` - Set to `1` for Kokoro air-gapped mode (pre-cached model only)
 - `WHISPER_MODEL` - Whisper model name (default: `large-v3-turbo`; alternatives: `base`, `small`, `medium`, `large-v3`)
 - `WHISPER_DEVICE` - Compute device: `cpu`, `cuda`, or `auto` (default: `auto`)
 - `WHISPER_LOCAL_ONLY` - Set to `1` for Whisper air-gapped mode (pre-cached model only)
-- `WHISPER_LANGUAGE` - Language code (default: `auto`; e.g. `en`, `ja`, `zh`)
+- `WHISPER_LANGUAGE` - Language code (runner default: `en`; set `auto` for automatic detection, or another code such as `ja` or `zh`)
+- `WHISPER_DIARIZATION` - Set to `true` to enable optional speaker diarization (default: off)
+- `WHISPER_DIARIZE_NUM_SPEAKERS` - Expected speaker count, or `-1` for automatic speaker-count detection
+- `WHISPER_DIARIZE_EMBEDDING_MODEL` - Speaker embedding model (runner default: English-oriented `wespeaker_en_voxceleb_resnet34_LM.onnx`)
 
 ### System One Scorer
 

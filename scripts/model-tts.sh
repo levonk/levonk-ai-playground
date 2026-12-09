@@ -111,6 +111,8 @@ configure_tts() {
       exit 1
       ;;
   esac
+
+  CUSTOM_CONTAINER_ENV_VARS="${CUSTOM_CONTAINER_ENV_VARS:-KOKORO_LOCAL_ONLY}"
 }
 
 main() {

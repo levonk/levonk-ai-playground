@@ -58,8 +58,8 @@ What changes for the tiered model:
 - **Unified memory + HiCache L3** covers hybrid-model state and long agent
   histories beyond GPU memory — partial overlap with FreeToken's pitch.
 - **sgl-router** (Rust) retires `sgl-model-gateway`; the Docker images ship
-  sgl-router. The scripts here call `sglang.launch_server` directly and are
-  unaffected.
+  sgl-router. The scripts here launch a single server with `sglang serve` and
+  are unaffected.
 - **Removed/changed surface for the 1.x upgrade:** deprecated flags
   (`--disable-cuda-graph`, `--enable-dp-attention`, other 0.5.x
   deprecations) hard-fail at startup naming their replacement — none are
