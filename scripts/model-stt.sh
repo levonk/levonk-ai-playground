@@ -36,16 +36,19 @@
 #
 # Test:
 #   curl -X POST http://localhost:8006/v1/audio/transcriptions \
-#     -H "Content-Type: multipart/form-data" \
+#     -H "Authorization: Bearer $(docker exec whisper-stt whisper_manage --getkey)" \
 #     -F file=@audio.mp3 \
 #     -F model=whisper-large-v3-turbo \
+#     -F language=en \
 #     -F response_format=json
 #
 # Environment variables for the Whisper container:
 #   WHISPER_MODEL         — model name (default: large-v3-turbo)
 #   WHISPER_DEVICE        — cpu, cuda, or auto (default: auto)
 #   WHISPER_LOCAL_ONLY    — 1 for air-gapped mode (pre-cached model only)
-#   WHISPER_LANGUAGE      — language code (e.g. "en", "ja", "auto")
+#   WHISPER_LANGUAGE      — language code (default: en; use "auto" to auto-detect)
+#   WHISPER_DIARIZATION   — true to enable speaker diarization (default: off)
+#   WHISPER_DIARIZE_NUM_SPEAKERS — speaker count, or -1 for auto-detect
 #
 # See:
 #   - internal-docs/platforms/nvidia-gb10-128gb.md (co-location with LLMs)
@@ -121,6 +124,40 @@ configure_stt() {
       exit 1
       ;;
   esac
+
+  # English-first defaults. Operators can still override either value in .env
+  # (for example WHISPER_LANGUAGE=auto for automatic language detection).
+  WHISPER_MODEL="${WHISPER_MODEL:-large-v3-turbo}"
+  WHISPER_LANGUAGE="${WHISPER_LANGUAGE:-en}"
+  WHISPER_DEVICE="${WHISPER_DEVICE:-auto}"
+  WHISPER_DIARIZE_EMBEDDING_MODEL="${WHISPER_DIARIZE_EMBEDDING_MODEL:-wespeaker_en_voxceleb_resnet34_LM.onnx}"
+
+  # Allowlist the Whisper settings that run_custom_container forwards. This
+  # includes diarization configuration while avoiding a blanket passthrough of
+  # unrelated host environment variables.
+  local -a default_whisper_env_vars=(
+    WHISPER_MODEL
+    WHISPER_LANGUAGE
+    WHISPER_DEVICE
+    WHISPER_COMPUTE_TYPE
+    WHISPER_THREADS
+    WHISPER_API_KEY
+    WHISPER_LOG_LEVEL
+    WHISPER_BEAM
+    WHISPER_MAX_REQUEST_BEAM
+    WHISPER_CONDITION_ON_PREVIOUS_TEXT
+    WHISPER_NO_REPEAT_NGRAM_SIZE
+    WHISPER_MAX_UPLOAD_MB
+    WHISPER_LOCAL_ONLY
+    WHISPER_WORD_TIMESTAMPS
+    WHISPER_DIARIZATION
+    WHISPER_DIARIZE_EMBEDDING_MODEL
+    WHISPER_DIARIZE_NUM_SPEAKERS
+    WHISPER_DIARIZE_THREADS
+    WHISPER_DIARIZE_THRESHOLD
+    WHISPER_DISABLE_USAGE_COUNTS
+  )
+  CUSTOM_CONTAINER_ENV_VARS="${CUSTOM_CONTAINER_ENV_VARS:-${default_whisper_env_vars[*]}}"
 }
 
 main() {
@@ -163,10 +200,12 @@ main() {
   #                                   medium, large-v3, large-v3-turbo)
   #   WHISPER_DEVICE=auto            (auto, cpu, cuda)
   #   WHISPER_LOCAL_ONLY=1           (air-gapped mode — use pre-cached model)
-  #   WHISPER_LANGUAGE=auto          (auto-detect, or "en", "ja", etc.)
+  #   WHISPER_LANGUAGE=auto          (auto-detect; this runner defaults to en)
+  #   WHISPER_DIARIZATION=true       (enable speaker diarization)
+  #   WHISPER_DIARIZE_NUM_SPEAKERS=2 (fixed count; omit or use -1 for auto)
   #
-  # These are passed to the container as environment variables by the
-  # Docker image's entrypoint. The image reads them at startup.
+  # These are explicitly passed to the container by run_custom_container
+  # through CUSTOM_CONTAINER_ENV_VARS. The image reads them at startup.
   #
   # Note: The run_custom_container function passes HUGGING_FACE_HUB_TOKEN
   # and HF_TOKEN to the container, so private/gated models work if you
