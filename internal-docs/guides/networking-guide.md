@@ -85,7 +85,8 @@ http://gpu-host:8002  → reasoning model
 http://gpu-host:8003  → general/thinking model
 http://gpu-host:8004  → lite model
 http://gpu-host:8005  → TTS
-http://gpu-host:8006  → STT
+http://gpu-host:8006  → STT (Whisper)
+http://gpu-host:8010  → realtime STT + diarization (experimental NeMo)
 ```
 
 Each device can connect to whichever model it needs. For example:

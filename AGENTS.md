@@ -17,7 +17,7 @@ date:
 | Type | Flat single-project repo (not a monorepo) |
 | Category | Shell-script LLM/TTS/STT model deployment playground |
 | Language | Bash |
-| Runtime | SGLang, FreeToken, vLLM (Docker on NVIDIA), Strata (native CLI on GB10), MLX (native on Apple Silicon) |
+| Runtime | SGLang, FreeToken, vLLM (Docker on NVIDIA), Strata (native CLI on GB10), MLX (native on Apple Silicon), NeMo-Speech.cpp (Docker speech runtime) |
 | Repository | https://github.com/levonk/levonk-ai-playground |
 | README | [`README.md`](README.md) — architecture rationale, model table, env-var reference |
 

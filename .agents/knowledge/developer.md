@@ -69,7 +69,7 @@ OTLP_TRACES_ENDPOINT=http://openlit:4318 ./scripts/model-chat.sh   # enable OTLP
 ## Tech Stack / Environment
 
 - **Bash** — all scripts use `set -euo pipefail`
-- **Docker** — `docker run --rm --gpus all` against `nvcr.io/nvidia/vllm:26.04-py3`
+- **Docker** — `docker run --rm --gpus all` against `nvcr.io/nvidia/vllm:26.04-py3` and other pinned service images (including `nvcr.io/nvidia/nemo-speech.cpp:26.10` for experimental streaming STT)
 - **vLLM** — OpenAI-compatible server (`vllm.entrypoints.openai.api_server`)
 - **Hugging Face Hub** — `hf auth login --token` for gated/private models
 - **devbox (Nix)** — reproducible environment declared in `devbox.json`

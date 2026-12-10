@@ -19,6 +19,7 @@
 | **Strata** (`strata`) | native CLI | OpenAI + Anthropic | GGUF-pack MoE on consumer/unified-memory GPUs; **only engine with a tuned linux-aarch64 DGX Spark build** |
 | **Basalt** (`basalt`) | native CLI / Docker | OpenAI + Anthropic | Blackwell-tuned Strata fork — **x86-64 + sm_120 only; cannot run on DGX Spark** |
 | **MLX** (`vllm-mlx`) | native Python | OpenAI + Anthropic | Apple Silicon via Metal; unified memory, no conversion for mlx-community repos |
+| **NeMo-Speech.cpp** (`nvcr.io/nvidia/nemo-speech.cpp:26.10`) | Docker | OpenAI-compatible WAV transcription + custom realtime WS + diarization | Cache-aware streaming ASR and Nemotron 3/Sortformer speaker diarization on NVIDIA |
 
 ## Scenario → runner
 
@@ -33,6 +34,7 @@
 | Apple Silicon Mac | **MLX** | `RUNTIME=mlx` | Metal-native, pre-converted mlx-community repos; Strata also has a macOS engine but MLX is the repo default |
 | AMD/Intel GPU (Vulkan) | **vLLM** (Vulkan backend) or llama.cpp | `RUNTIME=vllm` | No CUDA; GGUF via vLLM's Vulkan path or llama.cpp directly |
 | CPU-only | **vLLM** / llama.cpp | `RUNTIME=vllm` | Slow but functional |
+| GB10: realtime English STT or stronger speaker diarization | **NeMo-Speech.cpp** | `scripts/model-stt-nemo.sh` | Experimental companion to Whisper: cache-aware streaming English ASR plus Nemotron 3 Diarization; WAV-only multipart subset |
 
 ## SGLang 1.0 landscape shift
 
