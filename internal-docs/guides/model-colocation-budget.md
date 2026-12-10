@@ -33,8 +33,9 @@ Weights are approximate for AWQ-4bit / GPTQ-int4 quantization.
 ### TTS and STT are tiny
 
 Kokoro-82M (TTS) uses ~0.3 GB and Whisper large-v3-turbo (STT) uses ~3 GB.
-They barely affect the co-location budget and can run alongside any LLM
-configuration.
+The experimental NeMo streaming STT service uses roughly 1–2 GB including its
+small diarization model. They barely affect the co-location budget and can run
+alongside any LLM configuration.
 
 ## Apple Silicon 48GB co-location table
 
@@ -69,7 +70,7 @@ With 8 GPUs, multiply concurrent sessions by 8. See
 3. **Sum the weights** — ensure total < available VRAM with 10–15% buffer.
 4. **Check KV cache room** — remaining VRAM after weights is for KV cache.
 5. **Decide on FP8 KV cache** — if KV cache room is tight, enable FP8 to double it.
-6. **Assign ports** — each model gets a unique port (8000–8006 in this repo).
+6. **Assign ports** — each model gets a unique port (8000–8010 in this repo).
 
 ## Example: full-stack GB10 deployment
 

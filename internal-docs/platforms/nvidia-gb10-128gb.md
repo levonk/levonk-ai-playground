@@ -93,6 +93,7 @@ See [KV Cache Capacity Planning](../guides/kv-cache-capacity-planning.md) and
 | `model-lite.sh` | 8004 | Qwen3-4B-Instruct (lightweight companion) |
 | `model-tts.sh` | 8005 | Kokoro-82M (text-to-speech) |
 | `model-stt.sh` | 8006 | Whisper large-v3-turbo (speech-to-text) |
+| `model-stt-nemo.sh` | 8010 | Nemotron streaming STT + Nemotron 3 Diarization (experimental) |
 
 ## SSD considerations
 

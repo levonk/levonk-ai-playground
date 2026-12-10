@@ -984,6 +984,11 @@ run_mlx() {
 #   CUSTOM_IMAGE               — override the image from the model script
 #   CUSTOM_CONTAINER_ENV_VARS  — space-separated allowlist of environment
 #                                variable names to pass into the container
+#   CUSTOM_CONTAINER_EXTRA_VOLUMES — optional Bash array of extra Docker volume
+#                                specs (arrays cannot be passed through .env;
+#                                this hook is for model scripts)
+#   CUSTOM_CONTAINER_SKIP_HF_CACHE — set to 1/true to omit the standard HF
+#                                cache bind mount when a service does not use it
 #   LOCAL_CACHE_DIR            — host cache directory (same as LLM runners)
 #   CONTAINER_CACHE_DIR        — container cache directory (same as LLM runners)
 #
@@ -1037,9 +1042,31 @@ run_custom_container() {
     fi
   done
 
+  # Model scripts can declare CUSTOM_CONTAINER_EXTRA_VOLUMES as an indexed
+  # Bash array for service-specific cache/model mounts. Keep this separate
+  # from CUSTOM_CONTAINER_ENV_VARS because arrays cannot be represented in
+  # .env, and naive string splitting would break host paths containing spaces.
+  local -a extra_volume_args=()
+  if declare -p CUSTOM_CONTAINER_EXTRA_VOLUMES 2>/dev/null | grep -q '^declare -a'; then
+    local volume_spec
+    for volume_spec in "${CUSTOM_CONTAINER_EXTRA_VOLUMES[@]}"; do
+      if [ -n "$volume_spec" ]; then
+        extra_volume_args+=(-v "$volume_spec")
+      fi
+    done
+  fi
+
+  local -a hf_cache_volume_args=()
+  case "${CUSTOM_CONTAINER_SKIP_HF_CACHE:-}" in
+    1|true|TRUE|True|yes|YES|Yes|on|ON|On) ;;
+    *) hf_cache_volume_args=(-v "$local_cache_dir/huggingface:$container_cache_dir/huggingface") ;;
+  esac
+
   # Build the docker run command with common boilerplate.
-  # The HF cache volume lets the container reuse downloaded models
-  # instead of re-downloading on every start.
+  # The HF cache volume lets containers that use HF libraries reuse downloaded
+  # models instead of re-downloading on every start. Services with their own
+  # artifact flow (such as NeMo GGUFs) can opt out through
+  # CUSTOM_CONTAINER_SKIP_HF_CACHE.
   # The --shm-size is smaller than LLM runners (8g vs 32g) because
   # TTS/STT models are much smaller and don't need as much shared memory.
   docker run --rm \
@@ -1049,7 +1076,8 @@ run_custom_container() {
     --shm-size 8g \
     --ulimit memlock=-1 \
     --ulimit stack=67108864 \
-    -v "$local_cache_dir/huggingface:$container_cache_dir/huggingface" \
+    "${hf_cache_volume_args[@]}" \
+    "${extra_volume_args[@]}" \
     "${HF_ENV_ARGS[@]}" \
     "${custom_env_args[@]}" \
     --name "$container_name" \

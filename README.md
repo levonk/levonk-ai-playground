@@ -46,6 +46,7 @@ Each model runs on a unique host port to allow simultaneous deployment:
 | `model-flash.sh` | Qwen3.8-Flash-Next (NVFP4 pack) | nvidia | 8007 | ~68 GB | Strata runtime — GB10-tuned, ~46 tok/s |
 | `model-abliterated.sh` | Huihui-Qwen3.8-27B-abliterated (bf16) | huihui-ai | 8008 | ~54 GB | Uncensored endpoint (SGLang; co-run headroom) |
 | `model-system-one.sh` | system-one-qwen3.5-4b-scorer-v2b (LoRA on Qwen3.5-4B-Base) | pngwn | 8009 | ~9 GB bf16 | Native Python scorer (torch+PEFT), `POST /score` — not a chat endpoint |
+| `model-stt-nemo.sh` | Nemotron Speech Streaming EN 0.6B + Nemotron 3 Diarization | nvidia | 8010 | ~1–2 GB | Experimental realtime STT + speaker diarization |
 
 VRAM figures are approximate for AWQ-4bit / GPTQ-int4 quantization on the
 NVIDIA GB10 128GB. See [`internal-docs/platforms/`](internal-docs/platforms/INDEX.md)
@@ -69,6 +70,7 @@ Run a specific model:
 ./scripts/model-flash.sh       # Qwen3.8-Flash-Next via Strata (port 8007)
 ./scripts/model-abliterated.sh # Abliterated Qwen3.8-27B via SGLang (port 8008)
 ./scripts/model-system-one.sh  # System One decision scorer (port 8009)
+./scripts/model-stt-nemo.sh   # Experimental NeMo realtime STT + diarization (port 8010)
 ```
 
 ### Custom Configuration
@@ -140,10 +142,56 @@ Since each model uses a unique port, you can run them simultaneously:
 
 # Terminal 7 — System One scorer (~9 GB bf16, single-pass option scoring)
 ./scripts/model-system-one.sh
+
+# Terminal 8 — experimental NeMo streaming STT + diarization (~1–2 GB)
+./scripts/model-stt-nemo.sh
 ```
 
 See [`internal-docs/guides/model-colocation-budget.md`](internal-docs/guides/model-colocation-budget.md)
 for which combinations fit within your VRAM budget.
+
+### NeMo streaming STT and diarization (experimental)
+
+`scripts/model-stt-nemo.sh` is a companion to the Whisper STT runner, not a
+replacement for it. It uses NVIDIA NeMo-Speech.cpp with the officially
+supported streaming models — not Parakeet Unified EN, which currently requires
+the separate `transcribe.cpp` runtime rather than this NVIDIA server:
+
+- **Nemotron Speech Streaming EN 0.6B** (`nemotron-en`) for cache-aware,
+  low-latency English streaming transcription
+- **Nemotron 3 Diarization** (`nemotron-3-diarization`) for up to eight
+  speakers and word-level speaker labels when requested
+
+It exposes port **8010**:
+
+- `POST /v1/audio/transcriptions` — OpenAI-compatible multipart subset for
+  **WAV** input
+- `POST /v1/audio/diarizations` — standalone speaker segments
+- `WS /v1/audio/transcriptions/realtime` — live PCM16 streaming using
+  NeMo-Speech.cpp's own event protocol (not the OpenAI Realtime API)
+- `GET /ready` — readiness and loaded capabilities
+
+Example file transcription with speaker labels:
+
+```bash
+curl -X POST http://localhost:8010/v1/audio/transcriptions \
+  -F file=@audio.wav \
+  -F response_format=verbose_json \
+  -F diarization=true
+```
+
+The default ASR model is English-only. Set `NEMO_STT_ASR_MODEL=nemotron-3.5`
+for multilingual cache-aware streaming, or `parakeet-tdt` for multilingual
+offline transcription (the latter rejects realtime streaming requests). Unlike
+Whisper's broader upload handling, the NeMo OpenAI-compatible transcription
+route expects WAV; transcode MP3/M4A first. The runner downloads pinned GGUF
+artifacts on the host, verifies their SHA-256 hashes, and bind-mounts them
+read-only into the model-free NGC container.
+
+For authenticated deployments, set `NEMO_SPEECH_HTTP_API_KEY` in `.env`; API
+routes then require `Authorization: Bearer <key>` while health/readiness routes
+remain unauthenticated. Keep Whisper on port 8006 when you need broad upload
+format handling, translation, or the existing multilingual Whisper behavior.
 
 ## Test Scripts
 
@@ -253,6 +301,7 @@ Strata is a native CLI engine (no Docker) with a tuned DGX Spark build — see
 - `STT_CONTAINER_NAME` - Container name for STT (default: `whisper-stt`)
 - `CUSTOM_CONTAINER_PORT` - Internal container port (auto-set by TTS/STT scripts)
 - `CUSTOM_CONTAINER_ENV_VARS` - Space-separated allowlist of additional environment variable names to pass into a custom container (auto-set by the TTS/STT scripts)
+- `CUSTOM_CONTAINER_SKIP_HF_CACHE` - Set to `true` to omit the standard Hugging Face cache bind mount for services with their own artifact flow
 - `CUSTOM_IMAGE` - Override any custom container image (generic override)
 - `KOKORO_LOCAL_ONLY` - Set to `1` for Kokoro air-gapped mode (pre-cached model only)
 - `WHISPER_MODEL` - Whisper model name (default: `large-v3-turbo`; alternatives: `base`, `small`, `medium`, `large-v3`)
@@ -262,6 +311,17 @@ Strata is a native CLI engine (no Docker) with a tuned DGX Spark build — see
 - `WHISPER_DIARIZATION` - Set to `true` to enable optional speaker diarization (default: off)
 - `WHISPER_DIARIZE_NUM_SPEAKERS` - Expected speaker count, or `-1` for automatic speaker-count detection
 - `WHISPER_DIARIZE_EMBEDDING_MODEL` - Speaker embedding model (runner default: English-oriented `wespeaker_en_voxceleb_resnet34_LM.onnx`)
+- `NEMO_STT_IMAGE` - NeMo-Speech.cpp Docker image (default: pinned `nvcr.io/nvidia/nemo-speech.cpp:26.10`)
+- `NEMO_STT_CONTAINER_NAME` - Container name for NeMo STT (default: `nemo-stt`)
+- `NEMO_STT_ASR_MODEL` - NeMo ASR model/indexed name (default: `nemotron-en`; alternatives include `nemotron-3.5` and `parakeet-tdt`)
+- `NEMO_STT_DIAR_MODEL` - NeMo diarization model/indexed name (default: `nemotron-3-diarization`)
+- `NEMO_STT_ENABLE_DIARIZATION` - Set to `false` to avoid loading the diarizer (default: `true`; speaker labels are still request-dependent)
+- `NEMO_STT_ENDPOINTING` - Enable realtime end-of-utterance detection (default: `true`)
+- `NEMO_STT_GPU` - GPU index (default: `0` on NVIDIA, `-1` CPU elsewhere)
+- `NEMO_STT_MODEL_HOST_DIR` - Host cache for pinned NeMo GGUF artifacts (default: `$LOCAL_CACHE_DIR/nemo-speech/models`)
+- `NEMO_STT_THREADS` - NeMo HTTP worker count (default: `4`)
+- `NEMO_STT_ACCESS_LOG` - Set to `true` to log completed NeMo HTTP requests
+- `NEMO_SPEECH_HTTP_API_KEY` - Optional bearer token required on NeMo API routes
 
 ### System One Scorer
 
