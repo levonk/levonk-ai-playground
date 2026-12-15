@@ -7,7 +7,9 @@
 > with the GGUF-native engines (Strata, Basalt). Evaluated 2026-11-24 —
 > revised for the SGLang 1.0 announcement landscape (see the
 > [SGLang 1.0 section](#sglang-10-landscape-shift) and
-> [note-sglang-1-landscape.md](../../note-sglang-1-landscape.md)).
+> [note-sglang-1-landscape.md](../../note-sglang-1-landscape.md)) and for
+> the experimental SmallTide/Tsuki continual-learning evaluation
+> (2026-12-15).
 
 ## The runners
 
@@ -20,6 +22,7 @@
 | **Basalt** (`basalt`) | native CLI / Docker | OpenAI + Anthropic | Blackwell-tuned Strata fork — **x86-64 + sm_120 only; cannot run on DGX Spark** |
 | **MLX** (`vllm-mlx`) | native Python | OpenAI + Anthropic | Apple Silicon via Metal; unified memory, no conversion for mlx-community repos |
 | **NeMo-Speech.cpp** (`nvcr.io/nvidia/nemo-speech.cpp:26.10`) | Docker | OpenAI-compatible WAV transcription + custom realtime WS + diarization | Cache-aware streaming ASR and Nemotron 3/Sortformer speaker diarization on NVIDIA |
+| **SmallTide + Tsuki** | native Rust/CUDA CLI + proxy | OpenAI-compatible | Qwen4-35B-A3B NVFP4 serving on GB10 plus overnight continual-RL LoRA overlays; experimental, CUDA-only, architecture-specific |
 
 ## Scenario → runner
 
@@ -35,6 +38,7 @@
 | AMD/Intel GPU (Vulkan) | **vLLM** (Vulkan backend) or llama.cpp | `RUNTIME=vllm` | No CUDA; GGUF via vLLM's Vulkan path or llama.cpp directly |
 | CPU-only | **vLLM** / llama.cpp | `RUNTIME=vllm` | Slow but functional |
 | GB10: realtime English STT or stronger speaker diarization | **NeMo-Speech.cpp** | `scripts/model-stt-nemo.sh` | Experimental companion to Whisper: cache-aware streaming English ASR plus Nemotron 3 Diarization; WAV-only multipart subset |
+| GB10: adaptive/personalized Qwen4 endpoint that learns from approved tool-use logs | **SmallTide + Tsuki** | n/a — not integrated | Experimental side-by-side challenger for `reason`, `code`, `flash`, and the dedicated abliterated endpoint. Uses Qwen4-35B-A3B-compatible safetensors only; remap ports because upstream examples collide with 8000/8001. See [note-tsuki-smalltide-continual-rl.md](../../note-tsuki-smalltide-continual-rl.md) |
 
 ## SGLang 1.0 landscape shift
 
@@ -108,6 +112,32 @@ driver 580.173, CUDA 13.0, Strata 0.2.7.1):
 - Not built for ARM upstream: desktop app, HIP/SYCL/CPU engines, Q2_0 and Gyro
   packs (their CPU kernels are x86-only — the engine refuses them at start).
 
+
+## SmallTide + Tsuki: evaluated as an experimental adaptive endpoint
+
+[SmallTide](https://github.com/raspy135/smalltide) is a native Rust+CUDA
+OpenAI-compatible server; [Tsuki](https://github.com/raspy135/tsuki) is the
+companion overnight continual-learning engine. The pair is attractive on the
+GB10 because Qwen4-35B-A3B-NVFP4 fits comfortably in unified memory and
+Tsuki can turn approved daytime tool-use traces into small hot-reloadable
+LoRA overlays. It is **not** a general replacement for SGLang/vLLM/FreeToken
+or for the current category defaults:
+
+- the flagship pure-Rust trainer supports only Qwen4-35B-A3B and
+  Inkling-2-Mini architectures;
+- arbitrary Qwen3/Qwen3.5/Qwen3.8 checkpoints cannot be substituted;
+- exact-layout Qwen4 fine-tunes or abliterated derivatives may be usable,
+  but canary baselines must be regenerated for the exact base;
+- SmallTide/Tsuki are CUDA-only and do not address Apple Silicon;
+- the Tsuki waking proxy logs sensitive traffic, so bind/remap it carefully
+  and keep it opt-in.
+
+Use it first as an experimental challenger for `reason`, `code`, `flash`,
+and possibly the dedicated uncensored endpoint. Do not use it for `lite` —
+despite only ~3B active parameters, the full 35B weight footprint and KV
+pool make it much heavier than Qwen3-4B. Full analysis:
+[note-tsuki-smalltide-continual-rl.md](../../note-tsuki-smalltide-continual-rl.md).
+
 ## Abliterated model mapping (llmfit, GB10 profile)
 
 Scored with `llmfit --profile gb10-spark` (128 GB unified, 273 GB/s). Every
@@ -126,3 +156,10 @@ category script rather than adding per-category abliterated scripts:
 The dedicated `scripts/model-abliterated.sh` exists because abliteration is a variant
 of a role — one uncensored endpoint, not a fifth category axis. Aligned and
 abliterated 80B-class models cannot co-run anyway (~90+ GB combined weights).
+
+SmallTide's default Qwen4 path is already an uncensored Unbound derivative,
+and exact-layout NVFP4 abliterated Qwen4 candidates exist (notably
+`Nu0p/Qwen4-35B-A3B-Abliterated-NVFP4`). That makes it a plausible future
+replacement for the dedicated endpoint, but it is still experimental and
+architecture-specific; see
+[note-tsuki-smalltide-continual-rl.md](../../note-tsuki-smalltide-continual-rl.md).

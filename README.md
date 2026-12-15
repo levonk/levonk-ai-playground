@@ -483,7 +483,7 @@ Topic guides that apply across all platforms:
 - [`internal-docs/guides/lightweight-companion-models.md`](internal-docs/guides/lightweight-companion-models.md) — Why and how to use a lite model
 - [`internal-docs/guides/ssd-wear-mitigation.md`](internal-docs/guides/ssd-wear-mitigation.md) — Protecting Mac SSDs with external storage
 - [`internal-docs/guides/networking-guide.md`](internal-docs/guides/networking-guide.md) — Tailscale/tailnet for multi-device access
-- [`internal-docs/guides/runtime-selection.md`](internal-docs/guides/runtime-selection.md) — Scenario → runner matrix (when to use SGLang/vLLM/FreeToken/Strata/MLX; why Basalt is out for GB10)
+- [`internal-docs/guides/runtime-selection.md`](internal-docs/guides/runtime-selection.md) — Scenario → runner matrix (when to use SGLang/vLLM/FreeToken/Strata/MLX; why Basalt is out for GB10; experimental SmallTide/Tsuki continual-learning path)
 
 ### FP8 KV Cache
 
