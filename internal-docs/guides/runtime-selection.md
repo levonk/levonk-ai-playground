@@ -22,7 +22,7 @@
 | **Basalt** (`basalt`) | native CLI / Docker | OpenAI + Anthropic | Blackwell-tuned Strata fork — **x86-64 + sm_120 only; cannot run on DGX Spark** |
 | **MLX** (`vllm-mlx`) | native Python | OpenAI + Anthropic | Apple Silicon via Metal; unified memory, no conversion for mlx-community repos |
 | **NeMo-Speech.cpp** (`nvcr.io/nvidia/nemo-speech.cpp:26.10`) | Docker | OpenAI-compatible WAV transcription + custom realtime WS + diarization | Cache-aware streaming ASR and Nemotron 3/Sortformer speaker diarization on NVIDIA |
-| **SmallTide + Tsuki** | native Rust/CUDA CLI + proxy | OpenAI-compatible | Qwen4-35B-A3B NVFP4 serving on GB10 plus overnight continual-RL LoRA overlays; experimental, CUDA-only, architecture-specific |
+| **SmallTide + Tsuki** | native Rust CLI + Python proxy | OpenAI-compatible | Qwen4-35B-A3B NVFP4 serving plus overnight continual-RL LoRA overlays; experimental and architecture-specific. SmallTide serving supports CUDA or AMD RDNA 4/HIP, but Tsuki native dreaming is CUDA-only |
 
 ## Scenario → runner
 
@@ -38,7 +38,7 @@
 | AMD/Intel GPU (Vulkan) | **vLLM** (Vulkan backend) or llama.cpp | `RUNTIME=vllm` | No CUDA; GGUF via vLLM's Vulkan path or llama.cpp directly |
 | CPU-only | **vLLM** / llama.cpp | `RUNTIME=vllm` | Slow but functional |
 | GB10: realtime English STT or stronger speaker diarization | **NeMo-Speech.cpp** | `scripts/model-stt-nemo.sh` | Experimental companion to Whisper: cache-aware streaming English ASR plus Nemotron 3 Diarization; WAV-only multipart subset |
-| GB10: adaptive/personalized Qwen4 endpoint that learns from approved tool-use logs | **SmallTide + Tsuki** | n/a — not integrated | Experimental side-by-side challenger for `reason`, `code`, `flash`, and the dedicated abliterated endpoint. Uses Qwen4-35B-A3B-compatible safetensors only; remap ports because upstream examples collide with 8000/8001. See [note-tsuki-smalltide-continual-rl.md](../../note-tsuki-smalltide-continual-rl.md) |
+| GB10: adaptive/personalized Qwen4 endpoint that learns from approved tool-use logs | **SmallTide + Tsuki** | `scripts/model-learning.sh` (special two-process native runner; not `runner-lib`) | Experimental side-by-side challenger for `reason`, `code`, `flash`, and the dedicated abliterated endpoint. Uses Qwen4-35B-A3B-compatible safetensors only. The runner keeps SmallTide on internal 8011 and exposes the learning proxy on 8012. See [note-tsuki-smalltide-continual-rl.md](../../note-tsuki-smalltide-continual-rl.md) |
 
 ## SGLang 1.0 landscape shift
 
@@ -115,9 +115,10 @@ driver 580.173, CUDA 13.0, Strata 0.2.7.1):
 
 ## SmallTide + Tsuki: evaluated as an experimental adaptive endpoint
 
-[SmallTide](https://github.com/raspy135/smalltide) is a native Rust+CUDA
-OpenAI-compatible server; [Tsuki](https://github.com/raspy135/tsuki) is the
-companion overnight continual-learning engine. The pair is attractive on the
+[SmallTide](https://github.com/raspy135/smalltide) is a native Rust
+OpenAI-compatible server with CUDA and AMD RDNA 4/HIP backends;
+[Tsuki](https://github.com/raspy135/tsuki) is the companion overnight
+continual-learning engine whose flagship trainer is CUDA-only. The pair is attractive on the
 GB10 because Qwen4-35B-A3B-NVFP4 fits comfortably in unified memory and
 Tsuki can turn approved daytime tool-use traces into small hot-reloadable
 LoRA overlays. It is **not** a general replacement for SGLang/vLLM/FreeToken
@@ -128,12 +129,20 @@ or for the current category defaults:
 - arbitrary Qwen3/Qwen3.5/Qwen3.8 checkpoints cannot be substituted;
 - exact-layout Qwen4 fine-tunes or abliterated derivatives may be usable,
   but canary baselines must be regenerated for the exact base;
-- SmallTide/Tsuki are CUDA-only and do not address Apple Silicon;
-- the Tsuki waking proxy logs sensitive traffic, so bind/remap it carefully
-  and keep it opt-in.
+- SmallTide serving supports NVIDIA CUDA and AMD RDNA 4/HIP on Windows/Linux,
+  but Tsuki's flagship native dream/training path is CUDA-only today; neither
+  addresses Apple Silicon;
+- the Tsuki waking proxy is Python (the dream engine itself is Rust), logs
+  sensitive traffic, and upstream defaults bind broadly — keep it loopback or
+  tailnet-only and opt-in;
+- Tsuki source builds need a side-by-side SmallTide checkout, Rust/cargo, and
+  CUDA `nvcc` (GB10 is `sm_121`, requiring a sufficiently new CUDA toolkit).
 
-Use it first as an experimental challenger for `reason`, `code`, `flash`,
-and possibly the dedicated uncensored endpoint. Do not use it for `lite` —
+Use `scripts/model-learning.sh` first as an experimental challenger for
+`reason`, `code`, `flash`, and possibly the dedicated uncensored endpoint. It
+launches `tsuki serve` (so dreams share the live serving engine rather than a
+second model copy) and the Tsuki proxy on loopback ports 8011/8012. Do not use
+it for `lite` —
 despite only ~3B active parameters, the full 35B weight footprint and KV
 pool make it much heavier than Qwen3-4B. Full analysis:
 [note-tsuki-smalltide-continual-rl.md](../../note-tsuki-smalltide-continual-rl.md).

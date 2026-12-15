@@ -37,6 +37,7 @@ source:
   - "https://huggingface.co/orcarouter/Qwen4-35B-A3B-abliterated"
   - "https://huggingface.co/mrfakename/Qwen4-35B-A3B-abliterated"
   - "https://huggingface.co/lavendercomputing/Qwen4-35B-A3B-abliterated"
+  - "https://huggingface.co/Quat3rnion/Qwen4-35B-A3B-BF16-abliterated"
 ---
 
 # Tsuki + SmallTide: Continual-RL Qwen4 Serving
@@ -57,10 +58,10 @@ native trainer currently supports **only two architectures**:
 **Qwen4-35B-A3B** and **Inkling-2-Mini**. It cannot train the repo's current
 Qwen3/Qwen3.5/Qwen3.8/80B favorite checkpoints as-is.
 
-**SmallTide is the serving half.** It is a compact Rust+CUDA OpenAI-compatible
-server with native NVFP4/FP8/BF16 expert packing, multi-lane continuous
-batching, tool calls, vision, a 1M-token context path, and DGX Spark/GB10
-support. On the GB10 it is a serious experimental challenger: upstream
+**SmallTide is the serving half.** It is a compact Rust OpenAI-compatible
+server with NVIDIA CUDA and AMD RDNA 4/HIP backends, native NVFP4/FP8/BF16
+expert packing, multi-lane continuous batching, tool calls, vision, a
+1M-token context path, and DGX Spark/GB10 support. On the GB10 it is a serious experimental challenger: upstream
 reports Qwen4-35B-A3B-NVFP4 at roughly 60-229 tok/s depending on workload,
 with quality claims of GPQA 87.88%, AIME 2024 93.33%, and LiveCodeBench v6
 66.67% for the NVFP4 build. Treat those as self-reported upstream numbers,
@@ -91,10 +92,10 @@ larger, already tuned, and intentionally diverse.
 
 | Component | Role | Important limitation |
 |-----------|------|----------------------|
-| SmallTide | Rust+CUDA inference server; loads safetensors, packs MoE experts into `.stide`, serves OpenAI-compatible `/v1` | NVIDIA CUDA only; no Metal/Apple Silicon serving path |
+| SmallTide | Rust inference server; loads safetensors, packs MoE experts into `.stide`, serves OpenAI-compatible `/v1` | NVIDIA CUDA or AMD RDNA 4/HIP on Windows/Linux; no Metal/Apple Silicon serving path |
 | Tsuki waking proxy | Sits in front of the server and logs request/response/tool traces for later learning | Privacy-sensitive: it sees and stores daytime traffic |
 | Tsuki collect/self-distill | Builds verified preference/trajectory data from waking logs | Depends on task/verifier quality; raw chat is not enough for useful RL |
-| Tsuki dream | Nightly pure-Rust continual RL/OPSD pass; emits a BF16 LoRA overlay | Native fast path is architecture-specific: Qwen4-35B-A3B or Inkling-2-Mini only |
+| Tsuki dream | Nightly pure-Rust continual RL/OPSD pass; emits a BF16 LoRA overlay | CUDA-only and architecture-specific: Qwen4-35B-A3B or Inkling-2-Mini only |
 | SmallTide overlay reload | `POST /v1/overlay/reload`; merges overlay into dense GPU weights live | Requires SmallTide serving path; not a vLLM/SGLang/Strata feature |
 
 Upstream design goals are unusually attractive for this repo:
@@ -106,18 +107,35 @@ Upstream design goals are unusually attractive for this repo:
   hot-swap in about 1.1 s.
 - **Canary protection** — activation null-space constraints, KL budgets,
   regression gates, and rollback across nights.
-- **No Python runtime in the flagship trainer** — a single Rust binary linked
-  to SmallTide's CUDA crates.
+- **No Python runtime in the flagship trainer** — the dream engine is a
+  single Rust binary linked to SmallTide's CUDA crates. The always-on waking
+  proxy is Python 3.11+, however, so operations are not zero-Python end to end.
 
 Those are architectural properties from `docs/DESIGN.md`; the repo does not
 yet provide independent local evidence beyond upstream's report.
 
 ## Hardware and platform fit
 
-Tsuki and SmallTide are **NVIDIA CUDA-only**. They support DGX Spark / GB10
-explicitly (`sm_121`) and modern discrete NVIDIA GPUs. They do **not** solve
-the Apple Silicon side of this playground; MLX remains the Apple Silicon
-runtime.
+The platform support is asymmetric:
+
+- **SmallTide serving** supports NVIDIA CUDA and AMD Radeon RDNA 4/HIP on
+  Windows/Linux (upstream explicitly lists RX 9070 XT / RX 9060 XT 16 GB
+  alongside NVIDIA GPUs).
+- **Tsuki's flagship dream/training path is CUDA-only today** because the
+  Tsuki crate path-depends on `smalltide-backend-cuda`, not the HIP backend.
+- Neither path supports Apple Silicon/Metal; MLX remains this playground's
+  Apple Silicon runtime.
+- This repo's `scripts/model-learning.sh` therefore requires an NVIDIA CUDA
+  host even though SmallTide alone can serve on RDNA 4.
+
+SmallTide and Tsuki support DGX Spark / GB10 explicitly (`sm_121`) and modern
+discrete NVIDIA GPUs. Source builds need Rust/cargo plus CUDA `nvcc`; GB10
+requires a CUDA toolkit new enough to emit `sm_121` (CUDA 12.9+ in upstream's
+guidance). Tsuki must be cloned side-by-side with SmallTide because its Cargo
+manifest uses relative `../smalltide/crates/...` paths. Neither project has a
+useful versioned tag series for this source-build path, so the runner pins
+the inspected upstream commits unless `SMALLTIDE_REF`/`TSUKI_REF` are
+overridden.
 
 On a 128 GB GB10 the Qwen4 path is practical:
 
@@ -198,13 +216,14 @@ native path is safetensors plus `.stide` expert slabs, not llama.cpp/GGUF.
 
 | Candidate | Fit | Notes |
 |-----------|-----|-------|
-| `raspy135/Qwen4-35B-A3B-Unbound-NVFP4` / SmallTide default download | **Best operational default** | Already the release-tested path. Unbound is a fine-tune of Qwen4 with refusal rate reported 37% → 0.2%; the NVFP4 quant is produced with the RadixArk-compatible recipe. |
+| `nokeepai/Qwen4-35B-A3B-Unbound-NVFP4` | **Upstream default** | SmallTide's current downloader default; release-tested Unbound NVFP4 path. |
+| `raspy135/Qwen4-35B-A3B-Unbound-NVFP4` | **Best operational default for this repo** | Same Unbound/NVFP4 family published by the SmallTide/Tsuki author. Since the runner already executes that author's code, using this checkpoint avoids adding another unrelated supply-chain trust dependency. Unbound is a fine-tune of Qwen4 with refusal rate reported 37% → 0.2%; validate that author-reported claim locally. |
 | `RadixArk/Qwen4-35B-A3B-NVFP4` | **Best stock/non-uncensored baseline** | Upstream benchmark baseline for Tsuki. Use this when the goal is maximum reproducibility. |
 | `Nu0p/Qwen4-35B-A3B-Abliterated-NVFP4` | **Best explicit abliterated candidate** | Model card says it uses the RadixArk recipe/file layout and re-rounds only edited tensors, including routed experts. Validate tensor names and startup before relying on it. |
 | `w3joe/Qwen4-35B-A3B-abliterated-NVFP4` | Viable but less complete-looking | Tested by its author on GB10 and close to stock MMLU, but its card describes editing attention-projection tensors and reusing stock expert weights. It may not represent the same full expert abliteration. |
 | `yeh-cycraft/Qwen4-35B-A3B-abliterated-NVFP4` | Validate carefully | Card indicates more tensor types were quantized; schema may diverge from RadixArk. SmallTide is strict about NVFP4 expert tensor names/sizes. |
 | `satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated` | Validate carefully | Claims ultra-low refusal and broad runtime compatibility, but only a couple of shards changed; check whether its tensor layout exactly matches SmallTide expectations. |
-| BF16 `orcarouter/Qwen4-35B-A3B-abliterated`, `mrfakename/Qwen4-35B-A3B-abliterated`, `lavendercomputing/Qwen4-35B-A3B-abliterated` | Technically promising, expensive | SmallTide can auto-pack official-layout BF16 experts to NVFP4, but disk cost is high and first-pack time/SSD wear are nontrivial. |
+| BF16 `orcarouter/Qwen4-35B-A3B-abliterated`, `mrfakename/Qwen4-35B-A3B-abliterated`, `lavendercomputing/Qwen4-35B-A3B-abliterated`, `Quat3rnion/Qwen4-35B-A3B-BF16-abliterated` | Technically promising, expensive | SmallTide can auto-pack official-layout BF16 experts to NVFP4, but disk cost is high and first-pack time/SSD wear are nontrivial. The first three cards report large refusal reductions with small benign-KL/perplexity deltas, but those are author-reported and should be locally validated. |
 | Current favorites (Qwen3-Next, Qwen3-Coder-Next, Qwen3.5, Qwen3.8, Huihui 27B) | **Unsupported by native Tsuki** | Different architecture/config; cannot be trained or served by the Qwen4 native path. |
 
 ### Important abliterated-base caveat: regenerate canaries
@@ -241,45 +260,97 @@ repo's 35B-80B favorites can benefit from the main Tsuki design.
 
 ## Operational integration notes for this repo
 
-SmallTide/Tsuki are not currently wired into `libexec/runner-lib.sh`. Treat
-this as an external side-by-side service first; only add a runner after the
-model proves itself.
+`scripts/model-learning.sh` is now the experiment runner. It is deliberately
+**not** a normal `runner-lib.sh` runtime because the unit of deployment is a
+cooperating pair of native processes:
 
-Suggested local port plan if trialing on the GB10:
+1. `tsuki serve` on `127.0.0.1:8011` — the SmallTide Qwen4 server with
+   Tsuki's in-process dream host enabled, so a dream can share the live
+   engine/expert pool instead of loading a second copy of the model;
+2. `python -m tsuki proxy` on `127.0.0.1:8012` — the OpenAI-compatible
+   client endpoint that records waking logs and starts the nightly dream when
+   idle.
 
-| Service | Suggested port | Reason |
-|---------|----------------|--------|
-| SmallTide direct server | 8011 | Avoids existing 8000-8008 category endpoints |
-| Tsuki waking proxy | 8012 | Clients use the proxy only when traffic is allowed to be logged/learned |
-| Control/local direct access | 8011 | Useful for A/B comparisons that bypass learning/logging |
+Common actions:
+
+```bash
+./scripts/model-learning.sh start      # bootstrap/download/build if needed, then serve
+./scripts/model-learning.sh smoke      # fixed chat smoke test through the proxy
+./scripts/model-learning.sh dream      # run one learning cycle in the foreground
+./scripts/model-learning.sh rollback   # restore the previous overlay
+./scripts/model-learning.sh stop
+```
+
+The runner pins the inspected SmallTide/Tsuki commits, clones them
+side-by-side under `~/.cache/tsuki-smalltide` by default, builds with the
+host's detected `sm_*`, downloads the chosen 11-shard NVFP4 checkpoint, and
+generates SmallTide/Tsuki env files. `HOST_PORT`/`LEARNING_PROXY_PORT` controls
+the client-facing proxy port; `LEARNING_SERVER_PORT` controls the internal
+server port.
+
+The default base is `raspy135/Qwen4-35B-A3B-Unbound-NVFP4` rather than the
+current Huihui Qwen3.8 abliterated checkpoint (which is architecturally
+incompatible). This is the lowest-friction uncensored/abliterated-adjacent
+option because it is published by the same upstream author whose SmallTide
+and Tsuki code is already being executed. Use `LEARNING_BASE=stock` for the
+aligned RadixArk checkpoint, `LEARNING_BASE=abliterated` for the experimental
+`Nu0p` explicit abliterated NVFP4 conversion, or `LEARNING_MODEL_REPO=org/repo`
+for another exact-layout NVFP4 candidate. The automatic downloader expects
+the 11-shard NVFP4 layout; use a manually provisioned directory plus
+`LEARNING_SKIP_DOWNLOAD=1` for BF16 experiments.
+
+For non-stock bases the runner automatically creates a fresh broad50 canary
+baseline on first start (unless `LEARNING_AUTO_CANARIES=0`). It temporarily
+clears the overlay while collecting base outputs and then restores it. This
+is important because stock canary references measure the wrong behavior for
+an Unbound/abliterated base. The runner also records the initialized base and
+refuses to reuse overlays, skills, replay state, or canaries after switching
+to another base; use a separate `LEARNING_HOME` per base (optionally sharing
+`LEARNING_MODEL_DIR`) when comparing checkpoints.
 
 Additional cautions:
 
 - **Privacy:** the waking proxy intentionally stores conversations and tool
-  outputs. Do not route secret-bearing traffic through it until redaction,
-  retention, and `#nolearn` ergonomics are validated.
-- **Exposure:** upstream examples often bind broadly. Bind to loopback or the
-  tailnet interface where possible; this repo's other endpoints are already
-  sensitive, and the learning proxy is more sensitive because it logs.
-- **Port conflicts:** Tsuki examples often use 8000/8001, which collide with
-  this repo's chat/code ports. Remap before starting anything.
+  outputs under Tsuki's `data/waking_logs`. `#nolearn` is a distillation /
+  training opt-out marker, not a log-suppression marker: the proxy can still
+  write that traffic to the waking log. Do not route secret-bearing traffic
+  through it until redaction, retention, user filtering, and opt-out
+  ergonomics are validated. The runner installs a conservative default
+  token/private-key redaction regex, but that is not a complete
+  secret-management policy.
+- **Exposure:** the proxy has no authentication of its own. The runner binds
+  both services to loopback by default. If remote access is needed, bind a
+  tailnet-only interface explicitly and protect it at the network layer.
+- **Port conflicts:** Tsuki's upstream defaults/examples often use 8000/8001
+  and `0.0.0.0`, which collide with this repo's chat/code ports and are too
+  broad for a logging proxy. The runner's 8011/8012 loopback split is
+  intentional.
+- **Scheduling:** no cron/systemd job is installed. The always-on proxy starts
+  `tsuki sleep` after `LEARNING_DREAM_AT` (default 02:30) once traffic has
+  been idle for `LEARNING_IDLE_MINS` (default 20). Set `LEARNING_DREAM_AT=off`
+  to disable automatic dreams.
 - **Overlays are not harmless:** continual learning can amplify repetitive
   local behavior. Keep per-night overlays and rollback points; do not prune
   them until a stable weekly baseline is established.
-- **Memory co-location:** Qwen4 serving plus a 2M-token KV pool plus dream
-  residency can coexist on an otherwise empty 128 GB GB10, but not alongside
-  the current multi-model full roster. Trial it as a replacement challenger,
-  not as “one more always-on model.”
-- **Benchmarks are upstream claims:** validate locally with `test-query.sh`
-  plus task-specific coding/reasoning prompts before changing any default.
+- **Memory co-location:** Qwen4 serving plus a multi-hundred-thousand or
+  million-token KV pool plus dream residency can coexist on an otherwise
+  empty 128 GB GB10, but not alongside the current multi-model full roster.
+  Trial it as a replacement challenger, not as “one more always-on model.”
+- **Benchmarks are upstream claims:** validate locally with
+  `./scripts/model-learning.sh smoke`,
+  `./scripts/test-query-local.sh -h 127.0.0.1 -p 8012 ...`, and task-specific
+  coding/reasoning prompts before changing any default.
 
 ## Recommended experiment plan
 
-1. **Install side-by-side on the GB10** using upstream SmallTide/Tsuki
-   instructions; remap ports to 8011/8012.
-2. **Start with the default Unbound NVFP4 path** rather than a less-tested
-   abliterated derivative. This isolates serving/trainer issues from model
-   substitution issues.
+1. **Install on the GB10** with `./scripts/model-learning.sh start`. The
+   first run can take a long time because it clones/builds two Rust projects,
+   downloads about 47 GB of weights, packs experts, and generates a custom
+   canary baseline for the default Unbound base.
+2. **Start with the default raspy135 Unbound NVFP4 path** rather than a
+   less-tested abliterated derivative. This isolates serving/trainer issues
+   from model substitution issues while staying close to the desired
+   uncensored behavior.
 3. **Benchmark raw serving quality/throughput** against:
    - `model-reason.sh` for math/reasoning;
    - `model-code.sh` for repo-edit and tool-use tasks;
@@ -289,10 +360,12 @@ Additional cautions:
 4. **Run at least three Tsuki nights** on real but non-secret tool-use logs;
    compare before/after quality and inspect promotion/rollback logs.
 5. Only then test `Nu0p/Qwen4-35B-A3B-Abliterated-NVFP4` or another exact-layout
-   abliterated substitute, with regenerated base canaries.
-6. If it wins, add a dedicated `scripts/model-adaptive.sh` and SmallTide
-   support in `runner-lib.sh`; do not overwrite an existing category until a
-   second week of stable operation.
+   abliterated substitute in a separate `LEARNING_HOME` (optionally sharing the
+   downloaded checkpoint through `LEARNING_MODEL_DIR`); the runner generates a
+   fresh base-canary file for that base.
+6. If it wins, consider promoting `scripts/model-learning.sh` from an
+   experimental side-by-side runner to a category default; do not overwrite
+   an existing category until a second week of stable operation.
 
 ## Bottom line
 
@@ -315,4 +388,4 @@ startup validation required.
 - Stock NVFP4 checkpoint: <https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4>
 - Unbound base/NVFP4 derivative: <https://huggingface.co/nokeepai/Qwen4-35B-A3B-Unbound>, <https://huggingface.co/raspy135/Qwen4-35B-A3B-Unbound-NVFP4>
 - Abliterated NVFP4 candidates: <https://huggingface.co/Nu0p/Qwen4-35B-A3B-Abliterated-NVFP4>, <https://huggingface.co/w3joe/Qwen4-35B-A3B-abliterated-NVFP4>, <https://huggingface.co/yeh-cycraft/Qwen4-35B-A3B-abliterated-NVFP4>, <https://huggingface.co/satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated>
-- BF16 abliterated candidates: <https://huggingface.co/orcarouter/Qwen4-35B-A3B-abliterated>, <https://huggingface.co/mrfakename/Qwen4-35B-A3B-abliterated>, <https://huggingface.co/lavendercomputing/Qwen4-35B-A3B-abliterated>
+- BF16 abliterated candidates: <https://huggingface.co/orcarouter/Qwen4-35B-A3B-abliterated>, <https://huggingface.co/mrfakename/Qwen4-35B-A3B-abliterated>, <https://huggingface.co/lavendercomputing/Qwen4-35B-A3B-abliterated>, <https://huggingface.co/Quat3rnion/Qwen4-35B-A3B-BF16-abliterated>
