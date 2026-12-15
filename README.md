@@ -47,6 +47,7 @@ Each model runs on a unique host port to allow simultaneous deployment:
 | `model-abliterated.sh` | Huihui-Qwen3.8-27B-abliterated (bf16) | huihui-ai | 8008 | ~54 GB | Uncensored endpoint (SGLang; co-run headroom) |
 | `model-system-one.sh` | system-one-qwen3.5-4b-scorer-v2b (LoRA on Qwen3.5-4B-Base) | pngwn | 8009 | ~9 GB bf16 | Native Python scorer (torch+PEFT), `POST /score` — not a chat endpoint |
 | `model-stt-nemo.sh` | Nemotron Speech Streaming EN 0.6B + Nemotron 3 Diarization | nvidia | 8010 | ~1–2 GB | Experimental realtime STT + speaker diarization |
+| `model-learning.sh` | Qwen4-35B-A3B-Unbound-NVFP4 + Tsuki overlays | raspy135 | 8012 | ~22–45+ GB | Experimental continual-learning endpoint (SmallTide+Tsuki; native, NVIDIA-only) |
 
 VRAM figures are approximate for AWQ-4bit / GPTQ-int4 quantization on the
 NVIDIA GB10 128GB. See [`internal-docs/platforms/`](internal-docs/platforms/INDEX.md)
@@ -71,6 +72,7 @@ Run a specific model:
 ./scripts/model-abliterated.sh # Abliterated Qwen3.8-27B via SGLang (port 8008)
 ./scripts/model-system-one.sh  # System One decision scorer (port 8009)
 ./scripts/model-stt-nemo.sh   # Experimental NeMo realtime STT + diarization (port 8010)
+./scripts/model-learning.sh start # Continual-learning Qwen4 endpoint (client port 8012)
 ```
 
 ### Custom Configuration
@@ -114,8 +116,10 @@ Audit the current model choices without launching anything:
 Use `HUGGING_FACE_HUB_TOKEN` (or `HF_TOKEN`) for gated/private repos; the
 scanner reads the repo-root `.env` as well as the process environment. The
 scan is metadata-only and does not download model weights. The audit covers
-all `scripts/model-*.sh` chat-model defaults, including legacy direct-Docker
-scripts that predate the shared runner library.
+all conventional `scripts/model-*.sh` chat-model defaults, including legacy direct-Docker
+scripts that predate the shared runner library. `model-learning.sh` is a
+special SmallTide/Tsuki deployment and is audited separately because it does
+not use the shared runtime launch path.
 
 ### Running Multiple Models Simultaneously
 
@@ -192,6 +196,67 @@ For authenticated deployments, set `NEMO_SPEECH_HTTP_API_KEY` in `.env`; API
 routes then require `Authorization: Bearer <key>` while health/readiness routes
 remain unauthenticated. Keep Whisper on port 8006 when you need broad upload
 format handling, translation, or the existing multilingual Whisper behavior.
+
+## Continual-learning Qwen4 endpoint (experimental)
+
+`scripts/model-learning.sh` is a special two-process native runner for
+SmallTide + Tsuki, not a conventional Docker/`runner-lib.sh` model script:
+
+- `tsuki serve` listens on the internal SmallTide port **8011** and can host
+  overnight dreams on the same live engine instead of loading a second model
+  copy.
+- The Tsuki waking-log proxy listens on client port **8012** (`HOST_PORT` or
+  `LEARNING_PROXY_PORT` overrides it). Clients should use
+  `http://127.0.0.1:8012/v1` only when that traffic is allowed to be logged
+  and learned from.
+
+The default base is `raspy135/Qwen4-35B-A3B-Unbound-NVFP4`: an uncensored /
+abliterated-adjacent Qwen4 derivative published by the SmallTide/Tsuki
+author. That is a supply-chain trust choice, not a safety guarantee: Unbound
+and explicit abliterated derivatives intentionally reduce refusals, so keep
+the endpoint controlled and do not expose it to untrusted users. The current
+`Huihui-Qwen3.8-27B-abliterated` checkpoint cannot be reused here because
+Tsuki's native trainer is architecture-specific to
+Qwen4-35B-A3B/Inkling-2-Mini. Alternatives:
+
+```bash
+LEARNING_BASE=stock ./scripts/model-learning.sh start        # aligned RadixArk Qwen4
+LEARNING_BASE=abliterated ./scripts/model-learning.sh start  # experimental Nu0p abliterated NVFP4
+LEARNING_MODEL_REPO=org/repo ./scripts/model-learning.sh start
+```
+
+Tsuki's overlays, skills, replay state, and canary baseline are specific to the
+exact base checkpoint. The runner records the initialized base and refuses to
+reuse the same learning state after switching bases. Use a separate
+`LEARNING_HOME` per base when comparing them; `LEARNING_MODEL_DIR` may still
+point at a shared downloaded checkpoint to avoid duplicating the ~47 GB weights.
+
+First start clones pinned SmallTide/Tsuki source checkouts side-by-side under
+`~/.cache/tsuki-smalltide`, builds them with Rust + CUDA `nvcc`, downloads
+about 47 GB of NVFP4 weights, generates a base-canary set for non-stock
+bases, and starts both services. Tsuki dreaming is NVIDIA CUDA-only even
+though SmallTide serving also has an AMD RDNA 4/HIP backend; Apple Silicon is
+unsupported. Useful actions:
+
+```bash
+./scripts/model-learning.sh start
+./scripts/model-learning.sh smoke
+./scripts/model-learning.sh status
+./scripts/model-learning.sh dream       # foreground learning cycle
+./scripts/model-learning.sh rollback
+./scripts/model-learning.sh logs -f
+./scripts/model-learning.sh stop
+```
+
+The proxy has no authentication of its own and intentionally writes waking
+logs. The runner therefore binds both services to loopback by default. Keep
+it loopback or tailnet-only. `#nolearn` excludes a message from later
+distillation/training, but it does **not** keep that message out of the raw
+waking logs. `TSUKI_REDACT` is applied before log writes, but the default regex
+is only a token/private-key backstop, not a complete secret-management policy.
+Review redaction and retention before sending sensitive content. See
+[`note-tsuki-smalltide-continual-rl.md`](note-tsuki-smalltide-continual-rl.md)
+for the full category/base-model analysis.
 
 ## Test Scripts
 
@@ -292,6 +357,23 @@ Strata is a native CLI engine (no Docker) with a tuned DGX Spark build — see
 - `STRATA_ACCESS` - `local|lan|cloudflare|tailscale` (default: `lan`).
 - `STRATA_API_KEY` - Optional API key clients must send (default: `--no-api-key`).
 - `STRATA_VERSION` - Optional version pin for reproducibility.
+
+### Learning Endpoint Environment Variables (`model-learning.sh`)
+
+- `LEARNING_BASE` - `unbound` (default), `stock`, or `abliterated`
+- `LEARNING_MODEL_REPO` - exact Hugging Face repo override (must be an exact-layout 11-shard NVFP4 Qwen4 derivative for automatic download)
+- `HOST_PORT` / `LEARNING_PROXY_PORT` - client-facing proxy port (default: `8012`)
+- `LEARNING_SERVER_PORT` - internal SmallTide port (default: `8011`)
+- `LEARNING_PROXY_HOST` / `LEARNING_SERVER_HOST` - bind addresses (default: `127.0.0.1`; keep loopback or tailnet-only)
+- `LEARNING_HOME` - install/cache root (default: `~/.cache/tsuki-smalltide`)
+- `LEARNING_DREAM_AT` - nightly dream start time `HH:MM` or `off` (default: `02:30`)
+- `LEARNING_IDLE_MINS` - idle minutes before dreaming (default: `20`)
+- `LEARNING_SLEEP_ARGS` - extra simple `tsuki sleep` flags
+- `LEARNING_REDACT` - Python regex redacted before waking-log writes (default covers common token/private-key shapes only)
+- `LEARNING_AUTO_CANARIES` - set `0` to skip first-start base-canary generation for non-stock bases (advanced: Tsuki then falls back to its incorrect-for-this-base stock references until `canaries` is run)
+- `LEARNING_SKIP_DFLASH2` - set `1` to omit the optional DFlash2 drafter download
+- `LEARNING_SKIP_DOWNLOAD` - set `1` when using a manually provisioned checkpoint directory (required for BF16 experiments)
+- `SMALLTIDE_REF` / `TSUKI_REF` - source commit pins; `LEARNING_UPDATE=1` re-applies the pins
 
 ### TTS/STT Environment Variables
 

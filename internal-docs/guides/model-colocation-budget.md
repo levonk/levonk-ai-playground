@@ -37,6 +37,13 @@ The experimental NeMo streaming STT service uses roughly 1–2 GB including its
 small diarization model. They barely affect the co-location budget and can run
 alongside any LLM configuration.
 
+The experimental SmallTide+Tsuki learning endpoint is **not** tiny: budget
+roughly 22 GiB for Qwen4 dream-time model residency plus its configured KV
+pool (the upstream GB10 profile can allocate ~20.3 GiB for a 2M-token shared
+pool) and runtime headroom — about 45 GB before co-running anything else.
+Treat it as a challenger that replaces one large endpoint, not as an always-on
+addition to the full roster.
+
 ## Apple Silicon 48GB co-location table
 
 Assumes ~8 GB OS overhead, leaving ~40 GB for models + KV cache.
@@ -70,7 +77,7 @@ With 8 GPUs, multiply concurrent sessions by 8. See
 3. **Sum the weights** — ensure total < available VRAM with 10–15% buffer.
 4. **Check KV cache room** — remaining VRAM after weights is for KV cache.
 5. **Decide on FP8 KV cache** — if KV cache room is tight, enable FP8 to double it.
-6. **Assign ports** — each model gets a unique port (8000–8010 in this repo).
+6. **Assign ports** — each model gets a unique port (8000–8012 in this repo; 8011 is internal SmallTide and 8012 is the client-facing learning proxy).
 
 ## Example: full-stack GB10 deployment
 

@@ -85,7 +85,12 @@ OTLP_TRACES_ENDPOINT=http://openlit:4318 ./scripts/model-chat.sh   # enable OTLP
 6. Open a PR
 
 There is no CI and no automated test suite. Verification is manual: run the
-model script and confirm the vLLM server responds via `test-query.sh`.
+model script and confirm the vLLM server responds via `test-query.sh`. For
+shell-only changes, at minimum run `bash -n` and `shellcheck -x` on edited
+scripts when shellcheck is available. `model-learning.sh` also supports
+`status`, `smoke`, `logs`, `rollback`, and foreground `dream` actions on the
+GB10; its first start is expensive because it downloads ~47 GB and builds two
+Rust source trees.
 
 ## Key Directories
 
@@ -103,6 +108,7 @@ model script and confirm the vLLM server responds via `test-query.sh`.
 - `libexec/runner-lib.sh` — shared library; modern `scripts/model-*.sh` runners source this. Provides `load_env`, `check_prerequisites`, `setup_huggingface`, `clear_caches`, `stop_existing_container`, `run_container`, and the tool-calling preflight hook
 - `libexec/tool-calling-scan.py` / `scripts/check-tool-calling.sh` — metadata-only HF scan for chat-template tool support and runtime parser selection
 - `scripts/model-*.sh` — one runner per model. Sets `ACCT`, `MODEL`, `HOST_PORT`, optional runtime flags, then calls `run_container`
+- `scripts/model-learning.sh` — documented exception: a self-contained two-process SmallTide+Tsuki lifecycle runner (native `tsuki serve` plus Python waking-log proxy on ports 8011/8012). It sources the library only for shared env/system helpers; it does not call `run_container` and is NVIDIA-only because Tsuki training is CUDA-only
 - `scripts/test-query.sh` — auto-discovers Docker LLM containers and POSTs an OpenAI-style chat completion to each
 - `scripts/test-query-local.sh` — targets a single remote OpenAI-compatible endpoint (no Docker discovery)
 - `tests/test-system-one.sh` — smoke-tests the System One scorer's `/score` endpoint
@@ -120,8 +126,10 @@ model script and confirm the vLLM server responds via `test-query.sh`.
 
 **Shared library pattern (DRY):**
 - ✅ DO put shared Docker/vLLM logic in `libexec/runner-lib.sh`
-- ✅ DO source the library at the top of every `model-*.sh`: `source "$REPO_ROOT/libexec/runner-lib.sh"`
-- ✅ DO keep each `model-*.sh` thin: set `ACCT`/`MODEL`/`HOST_PORT` and model-specific flags, then call `run_container`- ✅ DO use a unique `HOST_PORT` per model so models run simultaneously
+- ✅ DO source the library at the top of every conventional `model-*.sh`: `source "$REPO_ROOT/libexec/runner-lib.sh"`
+- ✅ DO keep each conventional `model-*.sh` thin: set `ACCT`/`MODEL`/`HOST_PORT` and model-specific flags, then call `run_container`
+- ✅ DO treat `model-learning.sh` as a deliberate exception because SmallTide+Tsuki is a two-process native service with install/build/dream lifecycle actions, not a single inference container
+- ✅ DO use a unique `HOST_PORT` per model so models run simultaneously
 - ✅ DO use `set -euo pipefail` in every script
 - ❌ DON'T duplicate Docker run flags across model scripts — extend the library instead
 - ❌ DON'T hardcode a host port that another `model-*.sh` already uses

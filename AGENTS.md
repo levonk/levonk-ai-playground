@@ -17,7 +17,7 @@ date:
 | Type | Flat single-project repo (not a monorepo) |
 | Category | Shell-script LLM/TTS/STT model deployment playground |
 | Language | Bash |
-| Runtime | SGLang, FreeToken, vLLM (Docker on NVIDIA), Strata (native CLI on GB10), MLX (native on Apple Silicon), NeMo-Speech.cpp (Docker speech runtime) |
+| Runtime | SGLang, FreeToken, vLLM (Docker on NVIDIA), Strata (native CLI on GB10), MLX (native on Apple Silicon), NeMo-Speech.cpp (Docker speech runtime), SmallTide+Tsuki (experimental native CUDA continual-learning endpoint) |
 | Repository | https://github.com/levonk/levonk-ai-playground |
 | README | [`README.md`](README.md) — architecture rationale, model table, env-var reference |
 
@@ -41,6 +41,7 @@ cloning onto the GPU host and running a model script.
 - Docker with NVIDIA Container Toolkit (`--gpus all` works)
 - `sudo` (cache clearing uses `/proc/sys/vm/drop_caches`)
 - `jq` (optional — test scripts fall back to `sed`)
+- Rust/cargo, Python 3.11+, and CUDA Toolkit `nvcc` 12.9+ (only for the experimental `model-learning.sh` SmallTide+Tsuki endpoint)
 
 **Prerequisites on Apple Silicon Mac:**
 - Apple Silicon Mac (M1+) with macOS 14+
