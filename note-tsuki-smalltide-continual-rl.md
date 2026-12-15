@@ -217,12 +217,12 @@ native path is safetensors plus `.stide` expert slabs, not llama.cpp/GGUF.
 | Candidate | Fit | Notes |
 |-----------|-----|-------|
 | `nokeepai/Qwen4-35B-A3B-Unbound-NVFP4` | **Upstream default** | SmallTide's current downloader default; release-tested Unbound NVFP4 path. |
-| `raspy135/Qwen4-35B-A3B-Unbound-NVFP4` | **Best operational default for this repo** | Same Unbound/NVFP4 family published by the SmallTide/Tsuki author. Since the runner already executes that author's code, using this checkpoint avoids adding another unrelated supply-chain trust dependency. Unbound is a fine-tune of Qwen4 with refusal rate reported 37% → 0.2%; validate that author-reported claim locally. |
+| `raspy135/Qwen4-35B-A3B-Unbound-NVFP4` | **Fallback (previous default)** | Same Unbound/NVFP4 family published by the SmallTide/Tsuki author. Since the runner already executes that author's code, using this checkpoint avoids adding another unrelated supply-chain trust dependency. Unbound is a fine-tune of Qwen4 with refusal rate reported 37% → 0.2%; validate that author-reported claim locally. Kept as `LEARNING_BASE=unbound` and as a commented-out line in `scripts/model-learning.sh`. |
 | `RadixArk/Qwen4-35B-A3B-NVFP4` | **Best stock/non-uncensored baseline** | Upstream benchmark baseline for Tsuki. Use this when the goal is maximum reproducibility. |
-| `Nu0p/Qwen4-35B-A3B-Abliterated-NVFP4` | **Best explicit abliterated candidate** | Model card says it uses the RadixArk recipe/file layout and re-rounds only edited tensors, including routed experts. Validate tensor names and startup before relying on it. |
+| `Nu0p/Qwen4-35B-A3B-Abliterated-NVFP4` | **Default for this repo** | Explicit abliterated conversion built on the RadixArk recipe with honesty-protected abliteration and edit-preserving FP4 re-rounding (99.4% of the edit retained), with published held-out StrongREJECT/KL measurements. HF metadata verifies the exact required 11-shard layout, correct `qwen4_moe` architecture fields, and no extra/missing files. Nu0p is an abliteration specialist whose Qwen4 GGUF conversion has ~19k downloads; the NVFP4 build itself is newer and less downloaded, so validate runtime startup on the GB10 before relying on it. |
 | `w3joe/Qwen4-35B-A3B-abliterated-NVFP4` | Viable but less complete-looking | Tested by its author on GB10 and close to stock MMLU, but its card describes editing attention-projection tensors and reusing stock expert weights. It may not represent the same full expert abliteration. |
 | `yeh-cycraft/Qwen4-35B-A3B-abliterated-NVFP4` | Validate carefully | Card indicates more tensor types were quantized; schema may diverge from RadixArk. SmallTide is strict about NVFP4 expert tensor names/sizes. |
-| `satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated` | Validate carefully | Claims ultra-low refusal and broad runtime compatibility, but only a couple of shards changed; check whether its tensor layout exactly matches SmallTide expectations. |
+| `satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated` | **Incompatible with the automatic layout** | Most-downloaded candidate (~3k) with a rigorous card, but HF metadata confirms a different shard layout (3 shards plus a separate `model-fp8-mtp-ple.safetensors` FP8 PLE/MTP shard) instead of the required RadixArk 11-shard layout. The runner's automatic downloader cannot consume it; a manually provisioned conversion would be needed, and SmallTide's PLE expectations would need validation. |
 | BF16 `orcarouter/Qwen4-35B-A3B-abliterated`, `mrfakename/Qwen4-35B-A3B-abliterated`, `lavendercomputing/Qwen4-35B-A3B-abliterated`, `Quat3rnion/Qwen4-35B-A3B-BF16-abliterated` | Technically promising, expensive | SmallTide can auto-pack official-layout BF16 experts to NVFP4, but disk cost is high and first-pack time/SSD wear are nontrivial. The first three cards report large refusal reductions with small benign-KL/perplexity deltas, but those are author-reported and should be locally validated. |
 | Current favorites (Qwen3-Next, Qwen3-Coder-Next, Qwen3.5, Qwen3.8, Huihui 27B) | **Unsupported by native Tsuki** | Different architecture/config; cannot be trained or served by the Qwen4 native path. |
 
@@ -288,13 +288,16 @@ generates SmallTide/Tsuki env files. `HOST_PORT`/`LEARNING_PROXY_PORT` controls
 the client-facing proxy port; `LEARNING_SERVER_PORT` controls the internal
 server port.
 
-The default base is `raspy135/Qwen4-35B-A3B-Unbound-NVFP4` rather than the
+The default base is `Nu0p/Qwen4-35B-A3B-Abliterated-NVFP4` rather than the
 current Huihui Qwen3.8 abliterated checkpoint (which is architecturally
-incompatible). This is the lowest-friction uncensored/abliterated-adjacent
-option because it is published by the same upstream author whose SmallTide
-and Tsuki code is already being executed. Use `LEARNING_BASE=stock` for the
-aligned RadixArk checkpoint, `LEARNING_BASE=abliterated` for the experimental
-`Nu0p` explicit abliterated NVFP4 conversion, or `LEARNING_MODEL_REPO=org/repo`
+incompatible). It is the most reputable exact-layout abliterated candidate:
+honesty-protected abliteration, edit-preserving FP4 re-rounding, published
+held-out refusal/KL measurements, and verified RadixArk 11-shard layout. The
+previous default, `raspy135/Qwen4-35B-A3B-Unbound-NVFP4` — published by the
+same upstream author whose SmallTide and Tsuki code is already being executed
+— remains available as a fallback via `LEARNING_BASE=unbound` or the
+commented-out line in `scripts/model-learning.sh`. Use `LEARNING_BASE=stock`
+for the aligned RadixArk checkpoint or `LEARNING_MODEL_REPO=org/repo`
 for another exact-layout NVFP4 candidate. The automatic downloader expects
 the 11-shard NVFP4 layout; use a manually provisioned directory plus
 `LEARNING_SKIP_DOWNLOAD=1` for BF16 experiments.
@@ -346,11 +349,11 @@ Additional cautions:
 1. **Install on the GB10** with `./scripts/model-learning.sh start`. The
    first run can take a long time because it clones/builds two Rust projects,
    downloads about 47 GB of weights, packs experts, and generates a custom
-   canary baseline for the default Unbound base.
-2. **Start with the default raspy135 Unbound NVFP4 path** rather than a
-   less-tested abliterated derivative. This isolates serving/trainer issues
-   from model substitution issues while staying close to the desired
-   uncensored behavior.
+   canary baseline for the default abliterated base.
+2. **Validate the default Nu0p abliterated path first.** If startup or quality
+   problems appear, fall back to `LEARNING_BASE=unbound` (in a separate
+   `LEARNING_HOME`) to isolate serving/trainer issues from model substitution
+   issues while staying close to the desired uncensored behavior.
 3. **Benchmark raw serving quality/throughput** against:
    - `model-reason.sh` for math/reasoning;
    - `model-code.sh` for repo-edit and tool-use tasks;
@@ -359,10 +362,10 @@ Additional cautions:
      controlled safety-research framing.
 4. **Run at least three Tsuki nights** on real but non-secret tool-use logs;
    compare before/after quality and inspect promotion/rollback logs.
-5. Only then test `Nu0p/Qwen4-35B-A3B-Abliterated-NVFP4` or another exact-layout
-   abliterated substitute in a separate `LEARNING_HOME` (optionally sharing the
-   downloaded checkpoint through `LEARNING_MODEL_DIR`); the runner generates a
-   fresh base-canary file for that base.
+5. Optionally compare against the `unbound` or `stock` bases in a separate
+   `LEARNING_HOME` (optionally sharing the downloaded checkpoint through
+   `LEARNING_MODEL_DIR`); the runner generates a fresh base-canary file for
+   each base.
 6. If it wins, consider promoting `scripts/model-learning.sh` from an
    experimental side-by-side runner to a category default; do not overwrite
    an existing category until a second week of stable operation.

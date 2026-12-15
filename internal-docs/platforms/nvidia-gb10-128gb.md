@@ -94,6 +94,8 @@ See [KV Cache Capacity Planning](../guides/kv-cache-capacity-planning.md) and
 | `model-tts.sh` | 8005 | Kokoro-82M (text-to-speech) |
 | `model-stt.sh` | 8006 | Whisper large-v3-turbo (speech-to-text) |
 | `model-stt-nemo.sh` | 8010 | Nemotron streaming STT + Nemotron 3 Diarization (experimental) |
+| `model-learning.sh` (internal SmallTide) | 8011 | Qwen4-35B-A3B-Abliterated-NVFP4 serving engine (not for direct client use) |
+| `model-learning.sh` (client proxy) | 8012 | Tsuki waking-log learning proxy — clients use this port |
 
 ## SSD considerations
 
