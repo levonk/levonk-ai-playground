@@ -166,9 +166,9 @@ The dedicated `scripts/model-abliterated.sh` exists because abliteration is a va
 of a role — one uncensored endpoint, not a fifth category axis. Aligned and
 abliterated 80B-class models cannot co-run anyway (~90+ GB combined weights).
 
-SmallTide's default Qwen4 path is already an uncensored Unbound derivative,
-and exact-layout NVFP4 abliterated Qwen4 candidates exist (notably
-`Nu0p/Qwen4-35B-A3B-Abliterated-NVFP4`). That makes it a plausible future
+The learning endpoint's default Qwen4 base is the exact-layout abliterated
+`Nu0p/Qwen4-35B-A3B-Abliterated-NVFP4` (with the raspy135 Unbound NVFP4
+checkpoint kept as a one-line fallback). That makes it a plausible future
 replacement for the dedicated endpoint, but it is still experimental and
 architecture-specific; see
 [note-tsuki-smalltide-continual-rl.md](../../note-tsuki-smalltide-continual-rl.md).

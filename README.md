@@ -47,7 +47,7 @@ Each model runs on a unique host port to allow simultaneous deployment:
 | `model-abliterated.sh` | Huihui-Qwen3.8-27B-abliterated (bf16) | huihui-ai | 8008 | ~54 GB | Uncensored endpoint (SGLang; co-run headroom) |
 | `model-system-one.sh` | system-one-qwen3.5-4b-scorer-v2b (LoRA on Qwen3.5-4B-Base) | pngwn | 8009 | ~9 GB bf16 | Native Python scorer (torch+PEFT), `POST /score` — not a chat endpoint |
 | `model-stt-nemo.sh` | Nemotron Speech Streaming EN 0.6B + Nemotron 3 Diarization | nvidia | 8010 | ~1–2 GB | Experimental realtime STT + speaker diarization |
-| `model-learning.sh` | Qwen4-35B-A3B-Unbound-NVFP4 + Tsuki overlays | raspy135 | 8012 | ~22–45+ GB | Experimental continual-learning endpoint (SmallTide+Tsuki; native, NVIDIA-only) |
+| `model-learning.sh` | Qwen4-35B-A3B-Abliterated-NVFP4 + Tsuki overlays | Nu0p | 8012 | ~22–45+ GB | Experimental abliterated continual-learning endpoint (SmallTide+Tsuki; native, NVIDIA-only; internal SmallTide on 8011) |
 
 VRAM figures are approximate for AWQ-4bit / GPTQ-int4 quantization on the
 NVIDIA GB10 128GB. See [`internal-docs/platforms/`](internal-docs/platforms/INDEX.md)
@@ -210,20 +210,26 @@ SmallTide + Tsuki, not a conventional Docker/`runner-lib.sh` model script:
   `http://127.0.0.1:8012/v1` only when that traffic is allowed to be logged
   and learned from.
 
-The default base is `raspy135/Qwen4-35B-A3B-Unbound-NVFP4`: an uncensored /
-abliterated-adjacent Qwen4 derivative published by the SmallTide/Tsuki
-author. That is a supply-chain trust choice, not a safety guarantee: Unbound
-and explicit abliterated derivatives intentionally reduce refusals, so keep
-the endpoint controlled and do not expose it to untrusted users. The current
-`Huihui-Qwen3.8-27B-abliterated` checkpoint cannot be reused here because
-Tsuki's native trainer is architecture-specific to
+The default base is `Nu0p/Qwen4-35B-A3B-Abliterated-NVFP4`: an explicitly
+abliterated Qwen4 derivative in the exact RadixArk 11-shard NVFP4 layout, with
+honesty-protected abliteration, edit-preserving FP4 re-rounding, and published
+held-out refusal/KL measurements. Nu0p is an abliteration specialist whose
+Qwen4 GGUF conversions see wide use, and the checkpoint is built on the same
+RadixArk quantization recipe as Tsuki's stock baseline. That said, this is not
+a safety guarantee: abliterated derivatives intentionally reduce refusals, so
+keep the endpoint controlled and do not expose it to untrusted users. The
+current `Huihui-Qwen3.8-27B-abliterated` checkpoint cannot be reused here
+because Tsuki's native trainer is architecture-specific to
 Qwen4-35B-A3B/Inkling-2-Mini. Alternatives:
 
 ```bash
-LEARNING_BASE=stock ./scripts/model-learning.sh start        # aligned RadixArk Qwen4
-LEARNING_BASE=abliterated ./scripts/model-learning.sh start  # experimental Nu0p abliterated NVFP4
+LEARNING_BASE=unbound ./scripts/model-learning.sh start  # fallback: raspy135 Unbound NVFP4 (previous default)
+LEARNING_BASE=stock ./scripts/model-learning.sh start    # aligned RadixArk Qwen4
 LEARNING_MODEL_REPO=org/repo ./scripts/model-learning.sh start
 ```
+
+The Unbound fallback line is also commented out directly in
+`scripts/model-learning.sh` next to the default repo assignment.
 
 Tsuki's overlays, skills, replay state, and canary baseline are specific to the
 exact base checkpoint. The runner records the initialized base and refuses to
@@ -360,7 +366,7 @@ Strata is a native CLI engine (no Docker) with a tuned DGX Spark build — see
 
 ### Learning Endpoint Environment Variables (`model-learning.sh`)
 
-- `LEARNING_BASE` - `unbound` (default), `stock`, or `abliterated`
+- `LEARNING_BASE` - `abliterated` (default), `unbound` (fallback), or `stock`
 - `LEARNING_MODEL_REPO` - exact Hugging Face repo override (must be an exact-layout 11-shard NVFP4 Qwen4 derivative for automatic download)
 - `HOST_PORT` / `LEARNING_PROXY_PORT` - client-facing proxy port (default: `8012`)
 - `LEARNING_SERVER_PORT` - internal SmallTide port (default: `8011`)

@@ -20,13 +20,16 @@
 # The primary target remains DGX Spark GB10 (aarch64, sm_121, CUDA 12.9+).
 #
 # Base model choices:
-#   LEARNING_BASE=unbound     (default) raspy135/Qwen4-35B-A3B-Unbound-NVFP4
-#                             — uncensored/abliterated-adjacent and published by
-#                               the SmallTide/Tsuki author whose code is already
-#                               being executed here.
+#   LEARNING_BASE=abliterated (default) Nu0p/Qwen4-35B-A3B-Abliterated-NVFP4
+#                             — explicit abliterated NVFP4 conversion in the
+#                               exact RadixArk layout, with honesty-protected
+#                               abliteration, edit-preserving FP4 rounding, and
+#                               published held-out refusal/KL measurements.
+#   LEARNING_BASE=unbound     raspy135/Qwen4-35B-A3B-Unbound-NVFP4
+#                             — uncensored/abliterated-adjacent fallback
+#                               published by the SmallTide/Tsuki author whose
+#                               code is already being executed here.
 #   LEARNING_BASE=stock       RadixArk/Qwen4-35B-A3B-NVFP4 — aligned stock base.
-#   LEARNING_BASE=abliterated Nu0p/Qwen4-35B-A3B-Abliterated-NVFP4 — explicit
-#                             experimental abliterated NVFP4 conversion.
 #   LEARNING_MODEL_REPO=org/repo — another exact-layout 11-shard NVFP4 repo.
 #
 # The current Huihui-Qwen3.8-27B-abliterated endpoint is NOT compatible with
@@ -106,18 +109,21 @@ SMALLTIDE_REPO_URL="${SMALLTIDE_REPO_URL:-https://github.com/raspy135/SmallTide.
 TSUKI_REPO_URL="${TSUKI_REPO_URL:-https://github.com/raspy135/tsuki.git}"
 
 if [ -z "${LEARNING_MODEL_REPO:-}" ]; then
-  case "${LEARNING_BASE:-unbound}" in
+  case "${LEARNING_BASE:-abliterated}" in
+    abliterated)
+      LEARNING_MODEL_REPO="Nu0p/Qwen4-35B-A3B-Abliterated-NVFP4"
+      # Fallback (previous default): uncomment the line below and comment out
+      # the line above, or run with LEARNING_BASE=unbound — see the header.
+      # LEARNING_MODEL_REPO="raspy135/Qwen4-35B-A3B-Unbound-NVFP4"
+      ;;
     unbound)
       LEARNING_MODEL_REPO="raspy135/Qwen4-35B-A3B-Unbound-NVFP4"
       ;;
     stock)
       LEARNING_MODEL_REPO="RadixArk/Qwen4-35B-A3B-NVFP4"
       ;;
-    abliterated)
-      LEARNING_MODEL_REPO="Nu0p/Qwen4-35B-A3B-Abliterated-NVFP4"
-      ;;
     *)
-      die "unknown LEARNING_BASE='${LEARNING_BASE:-}' (use unbound, stock, abliterated, or set LEARNING_MODEL_REPO)"
+      die "unknown LEARNING_BASE='${LEARNING_BASE:-}' (use abliterated, unbound, stock, or set LEARNING_MODEL_REPO)"
       ;;
   esac
 fi
