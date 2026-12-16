@@ -96,7 +96,7 @@ Rust source trees.
 
 - `scripts/` — user-facing entrypoints: all `model-*.sh` runners, the `test-query*.sh` tools, and `check-tool-calling.sh`
 - `libexec/` — internals never called directly: `runner-lib.sh` (shared library), `tool-calling-scan.py` (metadata-only tool-calling scanner), and `system-one-server.py` (scorer service)
-- `tests/` — endpoint-specific smoke tests (e.g. `test-system-one.sh` for the non-chat scorer)
+- `tests/` — endpoint-specific smoke tests (e.g. `test-system-one.sh` for the non-chat scorer, `test-music.sh` for the ACE-Step music API)
 - `.agents/workflow/` — workflow pointers (e.g., the git-repository-management skill trigger)
 - `.agents/knowledge/` — this developer guide
 - `.devbox/` — devbox-generated artifacts (gitignored, do not commit)
@@ -112,6 +112,8 @@ Rust source trees.
 - `scripts/test-query.sh` — auto-discovers Docker LLM containers and POSTs an OpenAI-style chat completion to each
 - `scripts/test-query-local.sh` — targets a single remote OpenAI-compatible endpoint (no Docker discovery)
 - `tests/test-system-one.sh` — smoke-tests the System One scorer's `/score` endpoint
+- `tests/test-music.sh` — smoke-tests the ACE-Step music API's `/health` and `/v1/models` endpoints
+
 **Config:**
 - `devbox.json` — Nix/devbox environment declaration
 - `.env` — gitignored; holds `HUGGING_FACE_HUB_TOKEN` and optional `OTLP_TRACES_ENDPOINT`
@@ -129,6 +131,7 @@ Rust source trees.
 - ✅ DO source the library at the top of every conventional `model-*.sh`: `source "$REPO_ROOT/libexec/runner-lib.sh"`
 - ✅ DO keep each conventional `model-*.sh` thin: set `ACCT`/`MODEL`/`HOST_PORT` and model-specific flags, then call `run_container`
 - ✅ DO treat `model-learning.sh` as a deliberate exception because SmallTide+Tsuki is a two-process native service with install/build/dream lifecycle actions, not a single inference container
+- ✅ DO treat `model-music.sh` as a native pinned-source service: ACE-Step needs its own uv environment and task-based music API rather than the OpenAI-compatible LLM container dispatch
 - ✅ DO use a unique `HOST_PORT` per model so models run simultaneously
 - ✅ DO use `set -euo pipefail` in every script
 - ❌ DON'T duplicate Docker run flags across model scripts — extend the library instead

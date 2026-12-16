@@ -44,6 +44,12 @@ pool) and runtime headroom — about 45 GB before co-running anything else.
 Treat it as a challenger that replaces one large endpoint, not as an always-on
 addition to the full roster.
 
+The ACE-Step music endpoint is also substantial: budget roughly 20–23 GB for
+the GB10 default (`acestep-v15-xl-turbo` plus the auto-selected 4B 5Hz LM),
+though `ACESTEP_INIT_LLM=false` or the 2B turbo/0.6B LM configuration can
+reduce that footprint to roughly 8–12 GB. Treat music as an optional creative
+workload that you start when needed rather than part of the always-on full stack.
+
 ## Apple Silicon 48GB co-location table
 
 Assumes ~8 GB OS overhead, leaving ~40 GB for models + KV cache.
@@ -77,7 +83,7 @@ With 8 GPUs, multiply concurrent sessions by 8. See
 3. **Sum the weights** — ensure total < available VRAM with 10–15% buffer.
 4. **Check KV cache room** — remaining VRAM after weights is for KV cache.
 5. **Decide on FP8 KV cache** — if KV cache room is tight, enable FP8 to double it.
-6. **Assign ports** — each model gets a unique port (8000–8012 in this repo; 8011 is internal SmallTide and 8012 is the client-facing learning proxy).
+6. **Assign ports** — each model gets a unique port (8000–8013 in this repo; 8011 is internal SmallTide, 8012 is the client-facing learning proxy, and 8013 is ACE-Step music).
 
 ## Example: full-stack GB10 deployment
 

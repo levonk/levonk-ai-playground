@@ -10,7 +10,7 @@ This project uses a **shared library pattern** for DRY (Don't Repeat Yourself) c
 
 - **`scripts/`** — user-facing entrypoints: one `model-*.sh` runner per model, plus the `test-query*.sh` smoke-test tools
 - **`libexec/`** — internals, never called directly: `runner-lib.sh` (shared library every runner sources), `tool-calling-scan.py` (metadata-only tool-calling preflight), and `system-one-server.py` (the scorer service)
-- **`tests/`** — smoke tests for endpoints the generic test-query tools can't exercise (e.g. `test-system-one.sh` for the scorer)
+- **`tests/`** — smoke tests for endpoints the generic test-query tools can't exercise (e.g. `test-system-one.sh` for the scorer and `test-music.sh` for ACE-Step)
 
 ### Why Shell Library Instead of Ansible?
 
@@ -48,9 +48,10 @@ Each model runs on a unique host port to allow simultaneous deployment:
 | `model-system-one.sh` | system-one-qwen3.5-4b-scorer-v2b (LoRA on Qwen3.5-4B-Base) | pngwn | 8009 | ~9 GB bf16 | Native Python scorer (torch+PEFT), `POST /score` — not a chat endpoint |
 | `model-stt-nemo.sh` | Nemotron Speech Streaming EN 0.6B + Nemotron 3 Diarization | nvidia | 8010 | ~1–2 GB | Experimental realtime STT + speaker diarization |
 | `model-learning.sh` | Qwen4-35B-A3B-Abliterated-NVFP4 + Tsuki overlays | Nu0p | 8012 | ~22–45+ GB | Experimental abliterated continual-learning endpoint (SmallTide+Tsuki; native, NVIDIA-only; internal SmallTide on 8011) |
+| `model-music.sh` | ACE-Step 1.5 XL turbo + auto-selected 5Hz LM | ACE-Step | 8013 | ~20–23 GB | Native uv REST API; async `/release_task` + `/query_result` |
 
-VRAM figures are approximate for AWQ-4bit / GPTQ-int4 quantization on the
-NVIDIA GB10 128GB. See [`internal-docs/platforms/`](internal-docs/platforms/INDEX.md)
+VRAM figures are approximate on the NVIDIA GB10 128GB; most LLM entries assume
+AWQ-4bit / GPTQ-int4 quantization unless the row says otherwise. See [`internal-docs/platforms/`](internal-docs/platforms/INDEX.md)
 for platform-specific sizing and [`internal-docs/guides/model-colocation-budget.md`](internal-docs/guides/model-colocation-budget.md)
 for which models can run simultaneously.
 
@@ -73,6 +74,7 @@ Run a specific model:
 ./scripts/model-system-one.sh  # System One decision scorer (port 8009)
 ./scripts/model-stt-nemo.sh   # Experimental NeMo realtime STT + diarization (port 8010)
 ./scripts/model-learning.sh start # Continual-learning Qwen4 endpoint (client port 8012)
+./scripts/model-music.sh      # ACE-Step music generation API (port 8013)
 ```
 
 ### Custom Configuration
@@ -149,6 +151,9 @@ Since each model uses a unique port, you can run them simultaneously:
 
 # Terminal 8 — experimental NeMo streaming STT + diarization (~1–2 GB)
 ./scripts/model-stt-nemo.sh
+
+# Terminal 9 — ACE-Step music API (lazy-loading; ~20–23 GB once models are resident)
+./scripts/model-music.sh
 ```
 
 See [`internal-docs/guides/model-colocation-budget.md`](internal-docs/guides/model-colocation-budget.md)
@@ -264,13 +269,52 @@ Review redaction and retention before sending sensitive content. See
 [`note-tsuki-smalltide-continual-rl.md`](note-tsuki-smalltide-continual-rl.md)
 for the full category/base-model analysis.
 
+### ACE-Step music generation
+
+`scripts/model-music.sh` serves [ACE-Step 1.5](https://github.com/ACE-Music/ACE-Step-1.5)
+as a native uv-managed Python API on port **8013**. Music generation needs its
+own service: it is neither text chat nor OpenAI-style TTS/STT, and ACE-Step's
+API is asynchronous (`POST /release_task` → `POST /query_result` → `GET
+/v1/audio`). ACE-Step's upstream default API port is 8001, which already
+belongs to `model-code.sh` in this repository, so the runner uses 8013.
+
+The runner clones a pinned upstream commit under `$ACESTEP_HOME/src`, syncs the
+locked uv environment on first start, and shares checkpoints under
+`$ACESTEP_HOME/checkpoints` (default: `$LOCAL_CACHE_DIR/acestep-1.5`, or
+`~/.cache/acestep-1.5` when `LOCAL_CACHE_DIR` is unset). It uses the Linux
+aarch64 CUDA PyTorch build on GB10 and MLX-capable macOS dependencies on Apple
+Silicon. The default DiT model is `acestep-v15-xl-turbo` on NVIDIA and
+`acestep-v15-turbo` elsewhere; the 5Hz LM planner and backend are auto-selected
+from the detected GPU tier.
+Models lazy-load on the first generation request by default (`ACESTEP_NO_INIT=true`),
+so the idle API does not hold GPU memory before music is needed.
+
+```bash
+./scripts/model-music.sh
+./tests/test-music.sh -h localhost -p 8013
+
+curl -X POST http://localhost:8013/release_task \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"upbeat instrumental synthwave","audio_duration":10,"batch_size":1}'
+curl -X POST http://localhost:8013/query_result \
+  -H 'Content-Type: application/json' \
+  -d '{"task_id_list":["<task_id>"]}'
+```
+
+The API is unauthenticated unless `ACESTEP_API_KEY` is set. Because ACE-Step
+also exposes model-management and training routes, prefer setting that key in
+`.env` whenever the service is bound beyond loopback. When auth is enabled,
+pass the same token as `Authorization: Bearer <key>` (or to
+`tests/test-music.sh` through `ACESTEP_API_KEY`/`-k`).
+
 ## Test Scripts
 
 Two helper scripts in `scripts/` send a quick prompt to a running model server
 and print the response, useful for smoke-testing a deployment after
 `model-*.sh` brings it up. Endpoint-specific tests that can't use the chat
 API live in `tests/` — currently `tests/test-system-one.sh` for the scorer
-(`GET /health` + `POST /score` on port 8009).
+(`GET /health` + `POST /score` on port 8009) and `tests/test-music.sh` for
+ACE-Step (`GET /health` + `GET /v1/models` on port 8013).
 
 ### `test-query.sh` — local Docker discovery
 
@@ -411,6 +455,22 @@ Strata is a native CLI engine (no Docker) with a tuned DGX Spark build — see
 - `NEMO_STT_ACCESS_LOG` - Set to `true` to log completed NeMo HTTP requests
 - `NEMO_SPEECH_HTTP_API_KEY` - Optional bearer token required on NeMo API routes
 
+### Music Generation Environment Variables (`model-music.sh`)
+
+- `ACESTEP_HOME` - install/cache root (default: `$LOCAL_CACHE_DIR/acestep-1.5`, or `~/.cache/acestep-1.5` when `LOCAL_CACHE_DIR` is unset)
+- `ACESTEP_SRC_DIR` - pinned upstream checkout (default: `$ACESTEP_HOME/src`)
+- `ACESTEP_CHECKPOINTS_DIR` - shared model checkpoint cache (default: `$ACESTEP_HOME/checkpoints`)
+- `ACESTEP_CONFIG_PATH` - DiT model (default: `acestep-v15-xl-turbo` on NVIDIA, `acestep-v15-turbo` elsewhere)
+- `ACESTEP_CONFIG_PATH2` / `ACESTEP_CONFIG_PATH3` - optional extra DiT slots exposed through `/v1/models`
+- `ACESTEP_INIT_LLM` - `auto` (default), `true`, or `false`; `false` selects DiT-only lower-VRAM operation
+- `ACESTEP_LM_MODEL_PATH` - optional `acestep-5Hz-lm-0.6B`, `acestep-5Hz-lm-1.7B`, or `acestep-5Hz-lm-4B` override
+- `ACESTEP_LM_BACKEND` - optional `vllm`, `pt`, or `mlx` override (normally auto-selected)
+- `ACESTEP_NO_INIT` - `true` (default) lazy-loads models on first request; set `false` for eager startup loading
+- `ACESTEP_API_KEY` - optional bearer/API token; strongly recommended when binding beyond loopback
+- `ACESTEP_DOWNLOAD_SOURCE` - `auto` (default), `huggingface`, or `modelscope`
+- `ACESTEP_REF` - upstream source commit pin; `ACESTEP_UPDATE=1` re-fetches it
+- `ACESTEP_PYTHON_VERSION` - uv-managed Python version (default: `3.11`)
+
 ### System One Scorer
 
 `model-system-one.sh` deploys `pngwn/system-one-qwen3.5-4b-scorer-v2b`, a
@@ -520,9 +580,11 @@ main "$@"
 
 For TTS/STT or other non-LLM services, use `run_custom_container()` instead
 of `run_container()` — see `scripts/model-tts.sh` and `scripts/model-stt.sh` for
-examples. For services that can't run in any container runtime at all (like
-the System One scorer, a PEFT classifier), ship a small server in `libexec/` and
-launch it via `run_native()` — see `scripts/model-system-one.sh`.
+examples. For services that can't run in any container runtime at all, either
+ship a small server in `libexec/` and launch it via `run_native()` (the System
+One scorer pattern), or use a pinned upstream source checkout with its own
+locked environment when the service is a substantial external project (the
+`model-music.sh` ACE-Step pattern).
 
 ## Shared Library Functions
 
@@ -571,7 +633,7 @@ Topic guides that apply across all platforms:
 - [`internal-docs/guides/lightweight-companion-models.md`](internal-docs/guides/lightweight-companion-models.md) — Why and how to use a lite model
 - [`internal-docs/guides/ssd-wear-mitigation.md`](internal-docs/guides/ssd-wear-mitigation.md) — Protecting Mac SSDs with external storage
 - [`internal-docs/guides/networking-guide.md`](internal-docs/guides/networking-guide.md) — Tailscale/tailnet for multi-device access
-- [`internal-docs/guides/runtime-selection.md`](internal-docs/guides/runtime-selection.md) — Scenario → runner matrix (when to use SGLang/vLLM/FreeToken/Strata/MLX; why Basalt is out for GB10; experimental SmallTide/Tsuki continual-learning path)
+- [`internal-docs/guides/runtime-selection.md`](internal-docs/guides/runtime-selection.md) — Scenario → runner matrix (when to use SGLang/vLLM/FreeToken/Strata/MLX; why Basalt is out for GB10; experimental SmallTide/Tsuki continual-learning and ACE-Step music paths)
 
 ### FP8 KV Cache
 

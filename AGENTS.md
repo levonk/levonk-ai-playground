@@ -15,16 +15,16 @@ date:
 |-------|-------|
 | Project name | levonk-ai-playground (LLM Model Runner Scripts) |
 | Type | Flat single-project repo (not a monorepo) |
-| Category | Shell-script LLM/TTS/STT model deployment playground |
+| Category | Shell-script LLM/TTS/STT/music model deployment playground |
 | Language | Bash |
-| Runtime | SGLang, FreeToken, vLLM (Docker on NVIDIA), Strata (native CLI on GB10), MLX (native on Apple Silicon), NeMo-Speech.cpp (Docker speech runtime), SmallTide+Tsuki (experimental native CUDA continual-learning endpoint) |
+| Runtime | SGLang, FreeToken, vLLM (Docker on NVIDIA), Strata (native CLI on GB10), MLX (native on Apple Silicon), NeMo-Speech.cpp (Docker speech runtime), SmallTide+Tsuki (experimental native CUDA continual-learning endpoint), ACE-Step (native uv music-generation API) |
 | Repository | https://github.com/levonk/levonk-ai-playground |
 | README | [`README.md`](README.md) — architecture rationale, model table, env-var reference |
 
 ## Project Overview
 
-A playground for deploying LLMs (and TTS/STT models) via multiple inference
-runtimes (SGLang, FreeToken, vLLM, Strata, MLX) on NVIDIA GPUs and Apple Silicon.
+A playground for deploying LLMs (and TTS/STT/music models) via multiple inference
+runtimes and native service runners on NVIDIA GPUs and Apple Silicon.
 The repo tracks top-performing models from
 [llmfit](https://github.com/AlexsJones/llmfit) and provides one script per
 model plus a shared library. Each model binds a unique host port so multiple
@@ -42,6 +42,7 @@ cloning onto the GPU host and running a model script.
 - `sudo` (cache clearing uses `/proc/sys/vm/drop_caches`)
 - `jq` (optional — test scripts fall back to `sed`)
 - Rust/cargo, Python 3.11+, and CUDA Toolkit `nvcc` 12.9+ (only for the experimental `model-learning.sh` SmallTide+Tsuki endpoint)
+- `uv` (for the native ACE-Step music endpoint; included in the devbox environment)
 
 **Prerequisites on Apple Silicon Mac:**
 - Apple Silicon Mac (M1+) with macOS 14+

@@ -23,6 +23,7 @@
 | **MLX** (`vllm-mlx`) | native Python | OpenAI + Anthropic | Apple Silicon via Metal; unified memory, no conversion for mlx-community repos |
 | **NeMo-Speech.cpp** (`nvcr.io/nvidia/nemo-speech.cpp:26.10`) | Docker | OpenAI-compatible WAV transcription + custom realtime WS + diarization | Cache-aware streaming ASR and Nemotron 3/Sortformer speaker diarization on NVIDIA |
 | **SmallTide + Tsuki** | native Rust CLI + Python proxy | OpenAI-compatible | Qwen4-35B-A3B NVFP4 serving plus overnight continual-RL LoRA overlays; experimental and architecture-specific. SmallTide serving supports CUDA or AMD RDNA 4/HIP, but Tsuki native dreaming is CUDA-only |
+| **ACE-Step 1.5** | native Python (uv-managed pinned source) | custom asynchronous task REST API | Text-to-music/music editing with diffusion-transformer DiT models plus an optional 5Hz LM planner; supports Linux aarch64 CUDA and Apple Silicon MLX |
 
 ## Scenario → runner
 
@@ -39,6 +40,7 @@
 | CPU-only | **vLLM** / llama.cpp | `RUNTIME=vllm` | Slow but functional |
 | GB10: realtime English STT or stronger speaker diarization | **NeMo-Speech.cpp** | `scripts/model-stt-nemo.sh` | Experimental companion to Whisper: cache-aware streaming English ASR plus Nemotron 3 Diarization; WAV-only multipart subset |
 | GB10: adaptive/personalized Qwen4 endpoint that learns from approved tool-use logs | **SmallTide + Tsuki** | `scripts/model-learning.sh` (special two-process native runner; not `runner-lib`) | Experimental side-by-side challenger for `reason`, `code`, `flash`, and the dedicated abliterated endpoint. Uses Qwen4-35B-A3B-compatible safetensors only. The runner keeps SmallTide on internal 8011 and exposes the learning proxy on 8012. See [note-tsuki-smalltide-continual-rl.md](../../note-tsuki-smalltide-continual-rl.md) |
+| GB10 or Apple Silicon: text-to-music generation/editing | **ACE-Step 1.5** | `scripts/model-music.sh` (special native pinned-source runner; not `runner-lib`) | Music generation is a task-based asynchronous API, not chat or OpenAI audio. Uses port 8013 because upstream's default 8001 collides with `model-code.sh`; the prebuilt upstream image is linux/amd64-only, so the runner uses the same locked uv environment natively |
 
 ## SGLang 1.0 landscape shift
 
