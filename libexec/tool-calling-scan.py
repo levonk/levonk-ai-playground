@@ -22,7 +22,7 @@ from typing import Any
 
 USER_AGENT = "levonk-ai-playground-tool-scan/1.0"
 SYSTEM_LABELS = {"nvidia", "apple-silicon", "vulkan", "cpu"}
-NON_CHAT_SCRIPTS = {"model-tts.sh", "model-stt.sh", "model-system-one.sh"}
+NON_CHAT_SCRIPTS = {"model-tts.sh", "model-stt.sh", "model-system-one.sh", "model-music.sh"}
 
 
 def dotenv_token() -> str:
