@@ -50,6 +50,7 @@ Each model runs on a unique host port to allow simultaneous deployment:
 | `model-learning.sh` | Qwen4-35B-A3B-Abliterated-NVFP4 + Tsuki overlays | Nu0p | 8012 | ~22–45+ GB | Experimental abliterated continual-learning endpoint (SmallTide+Tsuki; native, NVIDIA-only; internal SmallTide on 8011) |
 | `model-music.sh` | ACE-Step 1.5 XL turbo + auto-selected 5Hz LM | ACE-Step | 8013 | ~20–23 GB | Native uv REST API; async `/release_task` + `/query_result` |
 | `model-qwen3.6-27b-dflash.sh` | Qwen3.6-27B + Qwen3.6-27B-DFlash draft | Qwen + z-lab | 8014 | ~58 GB + KV | Experimental external DFlash speculative decoding (SGLang default; vLLM comparison path) |
+| `model-dory2.sh` | NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF (BF16) | nvidia | 8015 | ~8.5 GB | Looped elastic-compute 4B (1-4 loops, `DORY2_LOOPS`); pinned llama.cpp fork build — no released engine supports Dory2 yet |
 
 VRAM figures are approximate on the NVIDIA GB10 128GB; most LLM entries assume
 AWQ-4bit / GPTQ-int4 quantization unless the row says otherwise. See [`internal-docs/platforms/`](internal-docs/platforms/INDEX.md)
@@ -77,6 +78,7 @@ Run a specific model:
 ./scripts/model-learning.sh start # Continual-learning Qwen4 endpoint (client port 8012)
 ./scripts/model-music.sh      # ACE-Step music generation API (port 8013)
 ./scripts/model-qwen3.6-27b-dflash.sh # Experimental Qwen3.6 DFlash endpoint (port 8014)
+./scripts/model-dory2.sh     # Dory2.0 looped 4B, elastic compute (port 8015)
 ```
 
 ### Custom Configuration

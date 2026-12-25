@@ -11,6 +11,9 @@
 #   - Strata           — llama.cpp-lineage engine tuned for DGX Spark (GB10,
 #                        sm_121, aarch64); serves GGUF packs with MoE expert
 #                        mmap (native CLI, no Docker)
+#   - llamacpp         — pinned llama.cpp fork build for architectures not yet
+#                        in any released engine (currently Dory2.0; native
+#                        CLI, no Docker, CUDA on NVIDIA / Metal on Apple Silicon)
 #
 # SGLang 1.0 landscape (announced 2026-11-12, tracker sgl-project/sglang#50045):
 #   - SGLang Diffusion is bundled in the same package/CLI (image, video, 3D
@@ -38,7 +41,7 @@ set -euo pipefail
 # =============================================================================
 # Runtime Selection — change this to swap the inference engine
 # =============================================================================
-# Set RUNTIME to one of: "sglang", "freetoken", "vllm", "mlx", "strata".
+# Set RUNTIME to one of: "sglang", "freetoken", "vllm", "mlx", "strata", "llamacpp".
 # All scripts that source this library and call run_container() will use the
 # selected runtime.
 #
@@ -259,6 +262,23 @@ check_prerequisites() {
       echo "Error: vllm-mlx CLI not found."
       echo "Install with: pip install vllm-mlx"
       echo "Requires Apple Silicon Mac (M1+) with macOS 14+."
+      exit 1
+    fi
+  fi
+
+  # llamacpp needs build tools to compile the pinned fork once, plus the
+  # `hf` CLI to download GGUF checkpoints. nvcc is required on NVIDIA hosts
+  # for the CUDA backend (already a repo prerequisite for model-learning.sh).
+  if [ "$RUNTIME" = "llamacpp" ]; then
+    local missing_lc=()
+    command -v git >/dev/null 2>&1 || missing_lc+=("git")
+    command -v cmake >/dev/null 2>&1 || missing_lc+=("cmake")
+    command -v hf >/dev/null 2>&1 || missing_lc+=("hf (uv tool install huggingface-hub)")
+    if [ "$(detect_system)" = "nvidia" ] && ! command -v nvcc >/dev/null 2>&1; then
+      missing_lc+=("nvcc (CUDA Toolkit)")
+    fi
+    if [ ${#missing_lc[@]} -gt 0 ]; then
+      echo "Error: Missing required commands for RUNTIME=llamacpp: ${missing_lc[*]}"
       exit 1
     fi
   fi
@@ -685,7 +705,7 @@ preflight_tool_calling() {
 
   echo "Tool-calling preflight: $scan_repo supports tools (format: $scan_format, model type: ${scan_model_type:-unknown})."
   case "$RUNTIME" in
-    freetoken|strata)
+    freetoken|strata|llamacpp)
       echo "Tool-calling preflight: $RUNTIME handles tool-call parsing from the model/template."
       return 0
       ;;
@@ -715,6 +735,7 @@ preflight_tool_calling() {
 #   freetoken → run_freetoken()        (native Python, no Docker)
 #   mlx       → run_mlx()              (native Python, no Docker, Apple Silicon)
 #   strata    → run_strata()           (native CLI, no Docker, DGX Spark tuned)
+#   llamacpp  → run_llamacpp()         (native CLI, pinned fork build, no Docker)
 #
 # For TTS/STT and other non-LLM services, model scripts call run_custom_container()
 # or run_native() directly instead of using this dispatcher.
@@ -737,8 +758,11 @@ run_container() {
     strata)
       run_strata "$@"
       ;;
+    llamacpp)
+      run_llamacpp "$@"
+      ;;
     *)
-      echo "Error: Unknown RUNTIME '$RUNTIME'. Use 'sglang', 'freetoken', 'vllm', 'mlx', or 'strata'." >&2
+      echo "Error: Unknown RUNTIME '$RUNTIME'. Use 'sglang', 'freetoken', 'vllm', 'mlx', 'strata', or 'llamacpp'." >&2
       exit 1
       ;;
   esac
@@ -1317,6 +1341,162 @@ run_custom_container() {
 }
 
 # =============================================================================
+# =============================================================================
+# llamacpp runner (native CLI, pinned fork build — pre-release architectures)
+# =============================================================================
+# Usage: run_llamacpp <account> <model> <host_port> [additional_args...]
+#
+# Some models (currently NVIDIA-Nemotron-Labs-Dory2.0-4B, a looped hybrid
+# Gated DeltaProduct architecture) are not yet supported by ANY released
+# inference engine:
+#   - vLLM:    support under review in vllm-project/vllm#69214 (open)
+#   - llama.cpp: support in ggml-org/llama.cpp#32766 (draft)
+#   - Strata:  unsupported_architecture (strata#11173, open)
+# NVIDIA's official interim path is a pinned fork build of llama.cpp
+# (shan18/llama.cpp, branch nemotron-academia), validated by NVIDIA on
+# DGX Spark GB10. This runner automates that path: clone once, build once
+# (CUDA on NVIDIA, Metal on Apple Silicon), download the GGUF, and serve.
+#
+# The fork source is pinned to an exact revision
+# (LLAMACPP_DORY_REV, default c7a2009584dce855eb7dece379010e89f1ceb521,
+# the revision NVIDIA's model card pins). When upstream llama.cpp merges
+# PR #32766, this runtime should be re-evaluated against Strata or a
+# released llama.cpp — see internal-docs/guides/runtime-selection.md.
+#
+# Environment variables:
+#   LLAMACPP_DORY_REPO   — fork clone URL (default: shan18/llama.cpp)
+#   LLAMACPP_DORY_REV    — pinned git revision (default: NVIDIA model-card pin)
+#   LLAMACPP_DORY_DIR    — build checkout dir (default: $LOCAL_CACHE_DIR/llama.cpp-dory)
+#   LLAMACPP_CUDA_ARCHS  — CMAKE_CUDA_ARCHITECTURES (default: unset = native
+#                          detection; GB10 is sm_121, GB300 is 103)
+#   LLAMACPP_GGUF_PATTERN — hf download --include pattern (default: *.gguf)
+#   LLAMACPP_CTX         — context size (default: 32768)
+#   LLAMACPP_ALIAS       — OpenAI model id exposed by the server (default: dory)
+#   DORY2_LOOPS          — recurrent loop count 1-4 (default: 2, NVIDIA's
+#                          recommended accuracy/compute balance)
+#   DORY2_KV_CACHE_MODE  — per_loop|last_loop (default: per_loop)
+#
+run_llamacpp() {
+  local account="$1"
+  local model="$2"
+  local host_port="$3"
+  shift 3
+  local additional_args=("$@")
+
+  local system
+  system="$(detect_system)"
+  local local_cache_dir="${LOCAL_CACHE_DIR:-$DEFAULT_LOCAL_CACHE_DIR}"
+  local repo="${LLAMACPP_DORY_REPO:-https://github.com/shan18/llama.cpp.git}"
+  local rev="${LLAMACPP_DORY_REV:-c7a2009584dce855eb7dece379010e89f1ceb521}"
+  local build_root="${LLAMACPP_DORY_DIR:-$local_cache_dir/llama.cpp-dory}"
+  local loops="${DORY2_LOOPS:-2}"
+  local kv_mode="${DORY2_KV_CACHE_MODE:-per_loop}"
+  local ctx="${LLAMACPP_CTX:-32768}"
+  local alias="${LLAMACPP_ALIAS:-dory}"
+
+  # --- Clone or update the pinned fork checkout ---
+  if [ ! -d "$build_root/.git" ]; then
+    echo "Cloning llama.cpp Dory2.0 fork -> $build_root"
+    mkdir -p "$(dirname "$build_root")"
+    git clone --branch nemotron-academia "$repo" "$build_root"
+  fi
+  local current_rev
+  current_rev="$(git -C "$build_root" rev-parse HEAD 2>/dev/null || echo "")"
+  if [ "$current_rev" != "$rev" ]; then
+    echo "Pinning llama.cpp fork to $rev"
+    git -C "$build_root" fetch origin
+    git -C "$build_root" checkout --detach "$rev"
+  fi
+
+  # --- Build llama-server once per system ---
+  local build_dir cmake_extra=()
+  case "$system" in
+    nvidia)
+      build_dir="$build_root/build-cuda"
+      cmake_extra=(-DGGML_CUDA=ON -DGGML_CUDA_GRAPHS=ON -DGGML_NATIVE=OFF)
+      if [ -n "${LLAMACPP_CUDA_ARCHS:-}" ]; then
+        cmake_extra+=(-DCMAKE_CUDA_ARCHITECTURES="$LLAMACPP_CUDA_ARCHS")
+      fi
+      ;;
+    apple-silicon)
+      build_dir="$build_root/build"
+      cmake_extra=(
+        -DCMAKE_OSX_ARCHITECTURES=arm64
+        -DCMAKE_OSX_SYSROOT="$(xcrun --show-sdk-path 2>/dev/null || echo "")"
+        -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON
+        -DGGML_BLAS=ON -DGGML_BLAS_VENDOR=Apple
+      )
+      if command -v brew >/dev/null 2>&1 && brew --prefix openssl@3 >/dev/null 2>&1; then
+        cmake_extra+=(-DLLAMA_OPENSSL=ON -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)")
+      fi
+      ;;
+    *)
+      echo "Error: RUNTIME=llamacpp supports nvidia and apple-silicon only (got '$system')." >&2
+      exit 1
+      ;;
+  esac
+
+  local server_bin="$build_dir/bin/llama-server"
+  if [ ! -x "$server_bin" ]; then
+    echo "Building llama-server ($system backend) — one-time build, this takes a few minutes..."
+    HF_UI_VERSION=b12110 cmake -S "$build_root" -B "$build_dir" \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DLLAMA_BUILD_SERVER=ON \
+      -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_APP=OFF \
+      -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=ON \
+      "${cmake_extra[@]}"
+    cmake --build "$build_dir" --target llama-server --parallel
+  fi
+
+  if [ "$system" = "nvidia" ]; then
+    export LD_LIBRARY_PATH="$build_dir/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  fi
+
+  # --- Download the GGUF checkpoint ---
+  local model_dir="$local_cache_dir/llamacpp-models/$model"
+  local gguf
+  gguf="$(find "$model_dir" -name '*.gguf' -print -quit 2>/dev/null || true)"
+  if [ -z "$gguf" ]; then
+    echo "Downloading $account/$model -> $model_dir"
+    mkdir -p "$model_dir"
+    hf download "$account/$model" \
+      --include "${LLAMACPP_GGUF_PATTERN:-*.gguf}" \
+      --local-dir "$model_dir"
+    gguf="$(find "$model_dir" -name '*.gguf' -print -quit 2>/dev/null || true)"
+    if [ -z "$gguf" ]; then
+      echo "Error: no .gguf files found under $model_dir after download." >&2
+      exit 1
+    fi
+  else
+    echo "Using cached GGUF: $gguf"
+  fi
+
+  echo "Starting llama.cpp server for model: $account/$model"
+  echo "Host Port: $host_port"
+  echo "Loop Count: $loops (DORY2_LOOPS; 1-4, per-request override via the API is not supported by llama.cpp)"
+  echo "KV Cache Mode: $kv_mode"
+  echo "Context: $ctx"
+  echo "Fork Revision: $rev"
+
+  # Server flags per NVIDIA's model card. Host binding is 0.0.0.0 to match
+  # the repo's unauthenticated LAN endpoint convention (the card's 127.0.0.1
+  # examples are single-machine minimal configs).
+  exec "$server_bin" \
+    -m "$gguf" \
+    --alias "$alias" \
+    --host 0.0.0.0 --port "$host_port" \
+    -ngl 999 \
+    --ctx-size "$ctx" --parallel 1 \
+    --batch-size 512 --ubatch-size 512 \
+    --cache-type-k f16 --cache-type-v f16 \
+    --flash-attn on \
+    --no-context-shift \
+    --jinja --reasoning on \
+    --temp 1.0 --top-p 0.95 --top-k 0 --min-p 0 --repeat-penalty 1 \
+    --override-kv "dory2.num_loops=int:$loops,dory2.recurrent_kv_cache_mode=str:$kv_mode" \
+    "${additional_args[@]}"
+}
+
 # Native process runner (for TTS/STT on Apple Silicon or CPU-only systems)
 # =============================================================================
 # Usage: run_native <container_name> <host_port> <cmd...>
