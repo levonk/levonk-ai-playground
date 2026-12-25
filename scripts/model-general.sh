@@ -22,13 +22,17 @@ configure_model() {
 
   case "$system" in
     nvidia)
-      # Uses vLLM-specific --speculative-config flag.
-      # SGLang speculative decoding uses different args; migrate when mapped.
       ACCT="${ACCT:-cyankiwi}"
       MODEL="${MODEL:-Qwen3-Next-80B-A3B-Thinking-AWQ-4bit}"
       HOST_PORT="${HOST_PORT:-8003}"
       RUNTIME="${RUNTIME:-vllm}"
       MAX_MODEL_LEN="${MAX_MODEL_LEN:-262144}"
+      # This exact AWQ checkpoint retains quantized mtp.* tensors. The profile
+      # is translated by runner-lib into vLLM or SGLang syntax; disable with
+      # SPECULATIVE_PROFILE=off for high-concurrency throughput benchmarks.
+      if [ "$ACCT/$MODEL" = "cyankiwi/Qwen3-Next-80B-A3B-Thinking-AWQ-4bit" ]; then
+        SPECULATIVE_PROFILE="${SPECULATIVE_PROFILE:-qwen3-next-mtp}"
+      fi
       ;;
     apple-silicon)
       ACCT="${ACCT:-mlx-community}"
@@ -64,10 +68,21 @@ main() {
 
   case "$system" in
     nvidia)
-      # vLLM-specific arguments with speculative decoding
-      run_container "$ACCT" "$MODEL" "$HOST_PORT" \
-        --max-model-len "$MAX_MODEL_LEN" \
-        --speculative-config '{"method":"qwen3_next_mtp","num_speculative_tokens":2}'
+      # SPECULATIVE_PROFILE supplies MTP flags. Context length uses each
+      # engine's spelling when the runtime is overridden.
+      case "$RUNTIME" in
+        vllm)
+          run_container "$ACCT" "$MODEL" "$HOST_PORT" \
+            --max-model-len "$MAX_MODEL_LEN"
+          ;;
+        sglang)
+          run_container "$ACCT" "$MODEL" "$HOST_PORT" \
+            --context-length "$MAX_MODEL_LEN"
+          ;;
+        *)
+          run_container "$ACCT" "$MODEL" "$HOST_PORT"
+          ;;
+      esac
       ;;
     apple-silicon)
       # MLX: pass max-model-len as extra arg; no speculative-config equivalent

@@ -36,19 +36,20 @@ Each model runs on a unique host port to allow simultaneous deployment:
 
 | Script (in `scripts/`) | Model | Account | Host Port | VRAM | Special Config |
 |--------|-------|---------|-----------|------|----------------|
-| `model-chat.sh` | Qwen3-Next-80B-A3B-Instruct-AWQ-4bit | cyankiwi | 8000 | ~45 GB | `--quantization awq_merlin` |
-| `model-code.sh` | Qwen3-Coder-Next-AWQ-4bit | cyankiwi | 8001 | ~45 GB | `--quantization awq_merlin` |
+| `model-chat.sh` | Qwen3-Next-80B-A3B-Instruct-AWQ-4bit | cyankiwi | 8000 | ~45 GB | SGLang, native MTP speculative decoding |
+| `model-code.sh` | Qwen3-Coder-Next-AWQ-4bit | cyankiwi | 8001 | ~45 GB | SGLang; external DFlash speculative decoding is opt-in |
 | `model-reason.sh` | Qwen3.5-35B-A3B-Claude-4.6-Opus-Reasoning-Distilled-GPTQ-int4 | codgician | 8002 | ~20 GB | GPTQ (vLLM fallback) |
-| `model-general.sh` | Qwen3-Next-80B-A3B-Thinking-AWQ-4bit | cyankiwi | 8003 | ~45 GB | `--max-model-len 262144`, speculative decoding |
+| `model-general.sh` | Qwen3-Next-80B-A3B-Thinking-AWQ-4bit | cyankiwi | 8003 | ~45 GB | `--max-model-len 262144`, native MTP speculative decoding |
 | `model-lite.sh` | Qwen3-4B-Instruct-AWQ-4bit | Qwen | 8004 | ~2.5 GB | Lightweight companion for simple tasks |
 | `model-tts.sh` | Kokoro-82M | hwdsl2 | 8005 | ~0.3 GB | OpenAI-compatible `/v1/audio/speech` |
 | `model-stt.sh` | Whisper large-v3-turbo | hwdsl2 | 8006 | ~1.5 GB | OpenAI-compatible `/v1/audio/transcriptions` |
 | `model-flash.sh` | Qwen3.8-Flash-Next (NVFP4 pack) | nvidia | 8007 | ~68 GB | Strata runtime — GB10-tuned, ~46 tok/s |
-| `model-abliterated.sh` | Huihui-Qwen3.8-27B-abliterated (bf16) | huihui-ai | 8008 | ~54 GB | Uncensored endpoint (SGLang; co-run headroom) |
+| `model-abliterated.sh` | Huihui-Qwen3.8-27B-abliterated (bf16) | huihui-ai | 8008 | ~54 GB | Uncensored endpoint (SGLang), native MTP speculative decoding |
 | `model-system-one.sh` | system-one-qwen3.5-4b-scorer-v2b (LoRA on Qwen3.5-4B-Base) | pngwn | 8009 | ~9 GB bf16 | Native Python scorer (torch+PEFT), `POST /score` — not a chat endpoint |
 | `model-stt-nemo.sh` | Nemotron Speech Streaming EN 0.6B + Nemotron 3 Diarization | nvidia | 8010 | ~1–2 GB | Experimental realtime STT + speaker diarization |
 | `model-learning.sh` | Qwen4-35B-A3B-Abliterated-NVFP4 + Tsuki overlays | Nu0p | 8012 | ~22–45+ GB | Experimental abliterated continual-learning endpoint (SmallTide+Tsuki; native, NVIDIA-only; internal SmallTide on 8011) |
 | `model-music.sh` | ACE-Step 1.5 XL turbo + auto-selected 5Hz LM | ACE-Step | 8013 | ~20–23 GB | Native uv REST API; async `/release_task` + `/query_result` |
+| `model-qwen3.6-27b-dflash.sh` | Qwen3.6-27B + Qwen3.6-27B-DFlash draft | Qwen + z-lab | 8014 | ~58 GB + KV | Experimental SGLang external DFlash speculative decoding |
 
 VRAM figures are approximate on the NVIDIA GB10 128GB; most LLM entries assume
 AWQ-4bit / GPTQ-int4 quantization unless the row says otherwise. See [`internal-docs/platforms/`](internal-docs/platforms/INDEX.md)
@@ -75,6 +76,7 @@ Run a specific model:
 ./scripts/model-stt-nemo.sh   # Experimental NeMo realtime STT + diarization (port 8010)
 ./scripts/model-learning.sh start # Continual-learning Qwen4 endpoint (client port 8012)
 ./scripts/model-music.sh      # ACE-Step music generation API (port 8013)
+./scripts/model-qwen3.6-27b-dflash.sh # Experimental Qwen3.6 DFlash endpoint (port 8014)
 ```
 
 ### Custom Configuration
@@ -384,6 +386,9 @@ All scripts support these environment variables:
 - `TENSOR_PARALLEL_SIZE` - Number of GPUs for tensor parallelism (default: 1)
 - `GPU_MEMORY_UTILIZATION` - GPU memory utilization ratio (default: 0.90)
 - `MAX_NUM_BATCHED_TOKENS` - Maximum batched tokens (default: 32768)
+- `PREFIX_CACHING` - Prefix-cache control: `auto` (default; use engine/model support), `1` (force-enable where supported), or `0` (explicitly disable). SGLang RadixAttention is normally on; vLLM 0.19 does not default-enable APC for hybrid Mamba/GDN models. See [`internal-docs/guides/speculative-prefix-caching.md`](internal-docs/guides/speculative-prefix-caching.md).
+- `SPECULATIVE_PROFILE` - Named speculative-decoding capability (`qwen3-next-mtp`, `qwen3-5-mtp`, `qwen3-coder-next-dflash`, `qwen3-6-dflash`, or `off`). Model scripts enable this only for exact checkpoints known to retain compatible draft weights.
+- `SPECULATIVE_NUM_STEPS`, `SPECULATIVE_EAGLE_TOPK`, `SPECULATIVE_NUM_DRAFT_TOKENS`, `SPECULATIVE_NUM_TOKENS`, `SPECULATIVE_DRAFT_MODEL` - Advanced speculative-decoding tunables; see the guide above before changing them.
 - `KV_CACHE_DTYPE` - KV cache quantization dtype (default: empty/BF16). Set to `fp8` to enable FP8 KV cache, which halves KV cache memory and doubles concurrent session capacity with minimal quality impact. See [`internal-docs/guides/fp8-kv-cache.md`](internal-docs/guides/fp8-kv-cache.md).
 - `HUGGING_FACE_HUB_TOKEN` - HF token for private models and higher Hub rate limits (loaded from `.env`); `HF_TOKEN` or `HF_HUB_TOKEN` are also accepted and normalized into Docker containers
 - `OTLP_TRACES_ENDPOINT` - OTLP endpoint for OpenTelemetry tracing (e.g. `http://openlit:4318`). When set, vLLM gets `--otlp-traces-endpoint` and accepts incoming `traceparent` headers for distributed tracing with LiteLLM. Empty/unset = tracing disabled.
@@ -634,6 +639,7 @@ Topic guides that apply across all platforms:
 - [`internal-docs/guides/ssd-wear-mitigation.md`](internal-docs/guides/ssd-wear-mitigation.md) — Protecting Mac SSDs with external storage
 - [`internal-docs/guides/networking-guide.md`](internal-docs/guides/networking-guide.md) — Tailscale/tailnet for multi-device access
 - [`internal-docs/guides/runtime-selection.md`](internal-docs/guides/runtime-selection.md) — Scenario → runner matrix (when to use SGLang/vLLM/FreeToken/Strata/MLX; why Basalt is out for GB10; experimental SmallTide/Tsuki continual-learning and ACE-Step music paths)
+- [`internal-docs/guides/speculative-prefix-caching.md`](internal-docs/guides/speculative-prefix-caching.md) — Per-engine speculative decoding and prefix-cache defaults, constraints, and tuning guidance
 
 ### FP8 KV Cache
 

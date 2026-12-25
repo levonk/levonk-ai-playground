@@ -26,6 +26,14 @@ configure_model() {
       MODEL="${MODEL:-Qwen3-Next-80B-A3B-Instruct-AWQ-4bit}"
       HOST_PORT="${HOST_PORT:-8000}"
       RUNTIME="${RUNTIME:-sglang}"
+      # This exact AWQ checkpoint retains quantized mtp.* tensors, so native
+      # NEXTN speculative decoding is available. Keep it for latency-sensitive
+      # single/few-stream chat; set SPECULATIVE_PROFILE=off when benchmarking
+      # maximum high-concurrency throughput or if the measured acceptance rate
+      # is too low to pay for draft verification.
+      if [ "$ACCT/$MODEL" = "cyankiwi/Qwen3-Next-80B-A3B-Instruct-AWQ-4bit" ]; then
+        SPECULATIVE_PROFILE="${SPECULATIVE_PROFILE:-qwen3-next-mtp}"
+      fi
       ;;
     apple-silicon)
       ACCT="${ACCT:-mlx-community}"

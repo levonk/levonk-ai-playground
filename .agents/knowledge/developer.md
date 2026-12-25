@@ -135,6 +135,7 @@ Rust source trees.
 - ✅ DO use a unique `HOST_PORT` per model so models run simultaneously
 - ✅ DO use `set -euo pipefail` in every script
 - ❌ DON'T duplicate Docker run flags across model scripts — extend the library instead
+- ✅ DO keep checkpoint-capability decisions (`SPECULATIVE_PROFILE`) in `model-*.sh` and engine-specific speculative/prefix-cache syntax in `runner-lib.sh`; see `internal-docs/guides/speculative-prefix-caching.md`
 - ❌ DON'T hardcode a host port that another `model-*.sh` already uses
 
 **Adding a new model** (template from README):
@@ -186,7 +187,7 @@ env with defaults in `libexec/runner-lib.sh`. Keep this pattern for new knobs.
 - **`hf` vs `huggingface-cli`**: `setup_huggingface` calls `hf auth login`. If only `huggingface-cli` is installed, HF login is skipped with a warning.
 - **Container name = model name**: `run_container` names the container `$MODEL`. `stop_existing_container "$MODEL"` relies on this. If you override `MODEL` via env, the stop logic still works because both use the same `$MODEL`.
 - **OTLP is opt-in**: `OTLP_TRACES_ENDPOINT` empty/unset = tracing disabled. Only set it when an OTLP collector (e.g., OpenLit) is reachable.
-- **Speculative decoding is model-specific**: `model-general.sh` passes `--speculative-config '{"method":"qwen3_next_mtp","num_speculative_tokens":2}'`. This only works for Qwen3-Next MTP models — do not copy it to other model scripts.
+- **Speculative decoding is checkpoint-specific**: model scripts set named `SPECULATIVE_PROFILE` values only for exact checkpoints whose weight index retains compatible draft tensors. Do not copy a profile to another checkpoint merely because the base architecture supports MTP; quantized MoE drafters and external DFlash drafts have separate compatibility constraints. Engine syntax belongs in `runner-lib.sh`.
 - **README model table can drift from scripts**: the README lists `model-reasoning.sh` but the actual file is `model-reason.sh`. Trust the scripts, not the table, when they disagree.
 
 ## Definition of Done

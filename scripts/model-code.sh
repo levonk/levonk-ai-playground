@@ -31,6 +31,11 @@ configure_model() {
       # vLLM-specific optimizations (only used when RUNTIME=vllm)
       VLLM_USE_FLASHINFER_MOE_FP16="${VLLM_USE_FLASHINFER_MOE_FP16:-1}"
       VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS="${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-0}"
+      # Native speculative decoding is intentionally off: this exact AWQ
+      # checkpoint has no mtp.* tensors. An external DFlash draft can be tried
+      # with SPECULATIVE_PROFILE=qwen3-coder-next-dflash, but that is an opt-in
+      # latency experiment, not native in-checkpoint MTP; benchmark acceptance
+      # and high-concurrency throughput before keeping it.
       ;;
     apple-silicon)
       ACCT="${ACCT:-mlx-community}"
