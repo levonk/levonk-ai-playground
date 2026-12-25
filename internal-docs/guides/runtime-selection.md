@@ -15,8 +15,8 @@
 
 | Runner | Executes as | API | Strongest at |
 |--------|------------|-----|--------------|
-| **SGLang** (`lmsysorg/sglang:v0.5.23-cu130`) | Docker | OpenAI (+ image/video) | In-VRAM dense models on NVIDIA; AWQ `awq_merlin` kernels; Paged Experts for MoE > VRAM; bundled SGLang Diffusion |
-| **vLLM** (`nvcr.io/nvidia/vllm:26.04-py3`) | Docker | OpenAI | GPTQ/compressed-tensors quants, multi-GPU PP, broadest model support |
+| **SGLang** (`lmsysorg/sglang:v1.0.1`) | Docker | OpenAI (+ image/video) | In-VRAM dense models on NVIDIA; AWQ `awq_merlin` kernels; Paged Experts for MoE > VRAM; bundled SGLang Diffusion |
+| **vLLM** (`nvcr.io/nvidia/vllm:26.12-py3`) | Docker | OpenAI | GPTQ/compressed-tensors quants, multi-GPU PP, broadest model support |
 | **FreeToken** (`ft`) | native Python | OpenAI + Anthropic | MoE models — semantic KV caching for agent loops, bandwidth-adaptive CPU/GPU expert split |
 | **Strata** (`strata`) | native CLI | OpenAI + Anthropic | GGUF-pack MoE on consumer/unified-memory GPUs; **only engine with a tuned linux-aarch64 DGX Spark build** |
 | **Basalt** (`basalt`) | native CLI / Docker | OpenAI + Anthropic | Blackwell-tuned Strata fork — **x86-64 + sm_120 only; cannot run on DGX Spark** |
@@ -46,10 +46,10 @@
 
 SGLang announced v1.0 at SGLang Summit (release tracker
 [sgl-project/sglang#50045](https://github.com/sgl-project/sglang/issues/50045),
-opened 2026-11-12). **v1.0.0 is not yet tagged** — latest stable is v0.5.23
-(2026-11-02), now pinned in `libexec/runner-lib.sh`. 1.0 is a stability release: it
-hardens 0.5.x features, freezes a 1.x compatibility policy, and rejects
-unsupported configs with named errors instead of silently adjusting them.
+opened 2026-11-12). **v1.0.1 is now tagged and pinned** in
+`libexec/runner-lib.sh`. 1.0 is a stability release: it hardens 0.5.x
+features, freezes a 1.x compatibility policy, and rejects unsupported configs
+with named errors instead of silently adjusting them.
 
 What changes for the tiered model:
 

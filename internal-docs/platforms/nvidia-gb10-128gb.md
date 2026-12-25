@@ -13,7 +13,7 @@
 | Tensor parallelism | TP=1 always (single GPU) |
 | Default runtime | SGLang (dense), FreeToken (MoE) |
 | Fallback runtime | vLLM (GPTQ, compressed-tensors, multi-GPU PP) |
-| Docker image | `lmsysorg/sglang:v0.5.16-cu130`, `nvcr.io/nvidia/vllm:26.04-py3` |
+| Docker image | `lmsysorg/sglang:v1.0.1`, `nvcr.io/nvidia/vllm:26.12-py3` |
 
 ## VRAM budget
 

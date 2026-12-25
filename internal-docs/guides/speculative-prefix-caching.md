@@ -28,20 +28,19 @@ quantized MoE drafter loaders are still immature. At high concurrency the
 extra verification work can reduce aggregate throughput even when it improves
 single-stream latency.
 
-## vLLM (`nvcr.io/nvidia/vllm:26.04-py3`, vLLM 0.19)
+## vLLM (`nvcr.io/nvidia/vllm:26.12-py3`, vLLM 0.35)
 
 ### Prefix caching
 
 - `PREFIX_CACHING=auto` (default) passes no flag. vLLM then uses its
   model-specific support decision.
-- For ordinary attention models, vLLM V1 normally enables automatic prefix
-  caching by default.
-- For hybrid Mamba/GDN models such as Qwen3-Next and Qwen3.5, vLLM 0.19 does
-  **not** officially enable prefix caching by default.
-- `PREFIX_CACHING=1` adds `--enable-prefix-caching`. Treat this as an
-  experiment for hybrid models, not as a supported default.
+- vLLM 0.35 enables automatic prefix caching by default for ordinary
+  attention models and generative hybrid Mamba/GDN models such as Qwen3-Next
+  and Qwen3.5.
+- `PREFIX_CACHING=1` adds `--enable-prefix-caching`, making that supported
+  default explicit.
 - `PREFIX_CACHING=0` adds `--no-enable-prefix-caching` (the negative spelling
-  used by vLLM 0.19).
+  used by vLLM's boolean CLI arguments).
 - An explicit `--enable-prefix-caching` or `--no-enable-prefix-caching` passed
   by a model script or one-off launch wins over the environment translation.
 
@@ -53,20 +52,24 @@ Supported profile translations:
 |---------|------------------------------|-----|
 | `qwen3-next-mtp` | `{"method":"mtp","num_speculative_tokens":2}` | Qwen3-Next checkpoints that retain embedded `mtp.*` weights |
 | `qwen3-5-mtp` | `{"method":"mtp","num_speculative_tokens":2}` | Qwen3.5/Qwen3.8-family checkpoints that retain embedded `mtp.*` weights |
-| `qwen3-coder-next-dflash` | none + startup warning | DFlash is not available in the pinned vLLM 0.19 image |
-| `qwen3-6-dflash` | none + startup warning | DFlash is not available in the pinned vLLM 0.19 image |
+| `qwen3-coder-next-dflash` | `{"method":"dflash","model":"z-lab/Qwen3-Coder-Next-DFlash","num_speculative_tokens":15}` | Opt-in external DFlash experiment for Qwen3-Coder-Next |
+| `qwen3-6-dflash` | `{"method":"dflash","model":"z-lab/Qwen3.6-27B-DFlash","num_speculative_tokens":15}` | Opt-in external DFlash experiment for Qwen3.6 dense targets |
 
-`SPECULATIVE_NUM_TOKENS` changes the vLLM token count. An explicit
-`--speculative-config` in the launch arguments wins over profile translation.
+`SPECULATIVE_NUM_TOKENS` changes the vLLM token count. It defaults to `2`
+for MTP and `15` for DFlash because the current DFlash checkpoints are trained
+with `block_size=16` and vLLM's fill-in layout uses one fewer speculative token
+than the trained block size. An explicit `--speculative-config` in the launch
+arguments wins over profile translation. vLLM DFlash requires BF16/auto KV
+cache; do not combine it with FP8/TurboQuant KV-cache quantization.
 
-## SGLang (`lmsysorg/sglang:v0.5.23-cu130`)
+## SGLang (`lmsysorg/sglang:v1.0.1`)
 
 ### Prefix caching
 
 - RadixAttention prefix reuse is enabled unless `--disable-radix-cache` is
   passed. `PREFIX_CACHING=auto` and `PREFIX_CACHING=1` therefore add no flag.
 - `PREFIX_CACHING=0` adds `--disable-radix-cache`.
-- For hybrid Mamba/GDN models, SGLang v0.5.23 resolves the Mamba radix-cache
+- For hybrid Mamba/GDN models, SGLang v1.0.1 resolves the Mamba radix-cache
   strategy automatically. With the normal overlap scheduler and Triton base
   linear-attention backend it selects `extra_buffer`; otherwise it can select
   `no_buffer` and disable overlap scheduling.
@@ -112,8 +115,8 @@ arguments wins over profile translation.
 | `model-general.sh` | `qwen3-next-mtp` enabled for the exact default checkpoint | `cyankiwi/Qwen3-Next-80B-A3B-Thinking-AWQ-4bit` retains quantized MTP tensors |
 | `model-abliterated.sh` | `qwen3-5-mtp` enabled for the exact default checkpoint | `huihui-ai/Huihui-Qwen3.8-27B-abliterated` retains unquantized MTP tensors |
 | `model-code.sh` | off by default | the exact AWQ checkpoint has no `mtp.*` tensors; DFlash is external and opt-in |
-| `model-reason.sh` | off by default | the GPTQ checkpoint has MTP tensors, but quantized Qwen3.5 MoE drafter loading is not trustworthy in the pinned vLLM generation |
-| `model-qwen3.6-27b-dflash.sh` | `qwen3-6-dflash` on SGLang | explicit experimental external-drafter endpoint |
+| `model-reason.sh` | off by default | the GPTQ checkpoint has MTP tensors, but quantized Qwen3.5 MoE drafter loading was untrustworthy in vLLM 0.19 and remains unvalidated on vLLM 0.35 |
+| `model-qwen3.6-27b-dflash.sh` | `qwen3-6-dflash` on SGLang or vLLM | explicit experimental external-drafter endpoint |
 
 Use `SPECULATIVE_PROFILE=off` for controlled baselines, maximum-concurrency
 throughput runs, or when comparing engines. Re-enable only after measuring

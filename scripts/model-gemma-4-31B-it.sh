@@ -24,7 +24,7 @@ docker run -it --gpus all -p 8000:8000 \
 	-v $LOCAL_CACHE_DIR/flashinfer:$CONTAINER_CACHE_DIR/flashinfer \
 	-e HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN:-hf_YOUR_TOKEN} \
 	--name $MODEL \
-       	nvcr.io/nvidia/vllm:26.04-py3 \
+        nvcr.io/nvidia/vllm:26.12-py3 \
 	python3 -m vllm.entrypoints.openai.api_server \
 	--trust-remote-code \
 	--tensor-parallel-size 1 \

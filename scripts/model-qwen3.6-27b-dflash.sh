@@ -9,8 +9,9 @@
 #   - Keep this enabled only for latency-sensitive low-concurrency use.
 #     Set SPECULATIVE_PROFILE=off for baseline measurements or high-concurrency
 #     throughput work.
-#   - The pinned vLLM 0.19 image does not support method=dflash, so SGLang is
-#     the supported runtime for this experiment.
+#   - The upgraded vLLM image also supports method=dflash. SGLang remains the
+#     default because its Qwen hybrid-model recipes are currently better tuned
+#     for GB10; RUNTIME=vllm is the comparison/fallback path.
 #
 
 set -euo pipefail
@@ -32,14 +33,13 @@ configure_model() {
       HOST_PORT="${HOST_PORT:-8014}"
       RUNTIME="${RUNTIME:-sglang}"
       GPU_MEMORY_UTILIZATION="${GPU_MEMORY_UTILIZATION:-0.75}"
-      if [ "$RUNTIME" = sglang ] && [ "$ACCT/$MODEL" = "Qwen/Qwen3.6-27B" ]; then
+      if { [ "$RUNTIME" = sglang ] || [ "$RUNTIME" = vllm ]; } &&
+         [ "$ACCT/$MODEL" = "Qwen/Qwen3.6-27B" ]; then
         SPECULATIVE_PROFILE="${SPECULATIVE_PROFILE:-qwen3-6-dflash}"
-      elif [ "$RUNTIME" = vllm ]; then
-        echo "Warning: DFlash requires SGLang with the pinned images; RUNTIME=vllm starts the target without speculative decoding." >&2
       fi
       ;;
     *)
-      echo "Error: Qwen3.6-27B DFlash is currently supported only on NVIDIA/SGLang." >&2
+      echo "Error: Qwen3.6-27B DFlash is currently supported only on NVIDIA hosts." >&2
       echo "Set SYSTEM=nvidia or ACCT/MODEL/RUNTIME manually for experiments." >&2
       exit 1
       ;;
@@ -54,9 +54,10 @@ main() {
   clear_caches
   stop_existing_container "$MODEL"
 
-  # Leave attention-backend selection to SGLang's GB10/SM100 model overrides.
-  # Do not force ReplaySSM here: it conflicts with the extra_buffer radix-cache
-  # strategy used for prefix reuse on hybrid linear-attention models.
+  # Leave attention-backend selection to the engines' GB10/SM100 model
+  # overrides. For SGLang, do not force ReplaySSM here: it conflicts with the
+  # extra_buffer radix-cache strategy used for prefix reuse on hybrid
+  # linear-attention models.
   run_container "$ACCT" "$MODEL" "$HOST_PORT"
 }
 

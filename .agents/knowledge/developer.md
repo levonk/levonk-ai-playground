@@ -69,7 +69,7 @@ OTLP_TRACES_ENDPOINT=http://openlit:4318 ./scripts/model-chat.sh   # enable OTLP
 ## Tech Stack / Environment
 
 - **Bash** — all scripts use `set -euo pipefail`
-- **Docker** — `docker run --rm --gpus all` against `nvcr.io/nvidia/vllm:26.04-py3` and other pinned service images (including `nvcr.io/nvidia/nemo-speech.cpp:26.10` for experimental streaming STT)
+- **Docker** — `docker run --rm --gpus all` against `nvcr.io/nvidia/vllm:26.12-py3` and other pinned service images (including `nvcr.io/nvidia/nemo-speech.cpp:26.10` for experimental streaming STT)
 - **vLLM** — OpenAI-compatible server (`vllm.entrypoints.openai.api_server`)
 - **Hugging Face Hub** — `hf auth login --token` for gated/private models
 - **devbox (Nix)** — reproducible environment declared in `devbox.json`
@@ -169,7 +169,7 @@ env with defaults in `libexec/runner-lib.sh`. Keep this pattern for new knobs.
 - Smoke-test with `test-query.sh` after changing a runner or the library
 
 ### Ask First
-- Changing the pinned vLLM image (`nvcr.io/nvidia/vllm:26.04-py3`) — affects every model
+- Changing the pinned vLLM image (`nvcr.io/nvidia/vllm:26.12-py3`) — affects every model
 - Changing default `GPU_MEMORY_UTILIZATION` or `TENSOR_PARALLEL_SIZE` in the library — affects every model
 - Adding a host port below 8000 or above 9999 (outside the current 8000–8003 convention)
 - Switching the base model for an existing script (see Anti-Patterns — the Intel AutoRound revert)
