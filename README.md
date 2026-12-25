@@ -49,7 +49,7 @@ Each model runs on a unique host port to allow simultaneous deployment:
 | `model-stt-nemo.sh` | Nemotron Speech Streaming EN 0.6B + Nemotron 3 Diarization | nvidia | 8010 | ~1–2 GB | Experimental realtime STT + speaker diarization |
 | `model-learning.sh` | Qwen4-35B-A3B-Abliterated-NVFP4 + Tsuki overlays | Nu0p | 8012 | ~22–45+ GB | Experimental abliterated continual-learning endpoint (SmallTide+Tsuki; native, NVIDIA-only; internal SmallTide on 8011) |
 | `model-music.sh` | ACE-Step 1.5 XL turbo + auto-selected 5Hz LM | ACE-Step | 8013 | ~20–23 GB | Native uv REST API; async `/release_task` + `/query_result` |
-| `model-qwen3.6-27b-dflash.sh` | Qwen3.6-27B + Qwen3.6-27B-DFlash draft | Qwen + z-lab | 8014 | ~58 GB + KV | Experimental SGLang external DFlash speculative decoding |
+| `model-qwen3.6-27b-dflash.sh` | Qwen3.6-27B + Qwen3.6-27B-DFlash draft | Qwen + z-lab | 8014 | ~58 GB + KV | Experimental external DFlash speculative decoding (SGLang default; vLLM comparison path) |
 | `model-dory2.sh` | NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF (BF16) | nvidia | 8015 | ~8.5 GB | Looped elastic-compute 4B (1-4 loops, `DORY2_LOOPS`); pinned llama.cpp fork build — no released engine supports Dory2 yet |
 
 VRAM figures are approximate on the NVIDIA GB10 128GB; most LLM entries assume
@@ -388,7 +388,7 @@ All scripts support these environment variables:
 - `TENSOR_PARALLEL_SIZE` - Number of GPUs for tensor parallelism (default: 1)
 - `GPU_MEMORY_UTILIZATION` - GPU memory utilization ratio (default: 0.90)
 - `MAX_NUM_BATCHED_TOKENS` - Maximum batched tokens (default: 32768)
-- `PREFIX_CACHING` - Prefix-cache control: `auto` (default; use engine/model support), `1` (force-enable where supported), or `0` (explicitly disable). SGLang RadixAttention is normally on; vLLM 0.19 does not default-enable APC for hybrid Mamba/GDN models. See [`internal-docs/guides/speculative-prefix-caching.md`](internal-docs/guides/speculative-prefix-caching.md).
+- `PREFIX_CACHING` - Prefix-cache control: `auto` (default; use engine/model support), `1` (force-enable where supported), or `0` (explicitly disable). SGLang RadixAttention is normally on; vLLM 0.35 enables APC by default for ordinary attention and hybrid Mamba/GDN models. See [`internal-docs/guides/speculative-prefix-caching.md`](internal-docs/guides/speculative-prefix-caching.md).
 - `SPECULATIVE_PROFILE` - Named speculative-decoding capability (`qwen3-next-mtp`, `qwen3-5-mtp`, `qwen3-coder-next-dflash`, `qwen3-6-dflash`, or `off`). Model scripts enable this only for exact checkpoints known to retain compatible draft weights.
 - `SPECULATIVE_NUM_STEPS`, `SPECULATIVE_EAGLE_TOPK`, `SPECULATIVE_NUM_DRAFT_TOKENS`, `SPECULATIVE_NUM_TOKENS`, `SPECULATIVE_DRAFT_MODEL` - Advanced speculative-decoding tunables; see the guide above before changing them.
 - `KV_CACHE_DTYPE` - KV cache quantization dtype (default: empty/BF16). Set to `fp8` to enable FP8 KV cache, which halves KV cache memory and doubles concurrent session capacity with minimal quality impact. See [`internal-docs/guides/fp8-kv-cache.md`](internal-docs/guides/fp8-kv-cache.md).

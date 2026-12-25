@@ -4,7 +4,7 @@
 # Shared functions for deploying LLM models across multiple runtimes
 #
 # Supports five inference runtimes (per ADR-202608021744 as amended 2026-08-26):
-#   - SGLang (cu130)   — default for in-VRAM dense models on GB10/Blackwell (Docker)
+#   - SGLang           — default for in-VRAM dense models on GB10/Blackwell (Docker)
 #   - FreeToken        — default for MoE models, in-VRAM and frontier (native Python)
 #   - vLLM             — fallback for GPTQ/compressed-tensors/multi-GPU PP (Docker)
 #   - MLX (vllm-mlx)   — Apple Silicon Mac serving via Metal/MLX (native Python)
@@ -70,8 +70,8 @@ set -euo pipefail
 # Scripts can override by setting RUNTIME before sourcing this file.
 
 # Pinned image tags (do NOT use floating "latest" tags in production)
-SGLANG_IMAGE="lmsysorg/sglang:v0.5.23-cu130"
-VLLM_IMAGE="nvcr.io/nvidia/vllm:26.04-py3"
+SGLANG_IMAGE="lmsysorg/sglang:v1.0.1"
+VLLM_IMAGE="nvcr.io/nvidia/vllm:26.12-py3"
 
 RUNNER_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -416,10 +416,10 @@ runtime_args_contain() {
 #   it (PREFIX_CACHING=0) for randomized single-turn benchmarks, prefill/decode
 #   disaggregation paths that do not support cache reuse, or scheduler/cache
 #   debugging. The default `auto` preserves engine/model-specific support:
-#   SGLang RadixAttention is on unless disabled, while the pinned vLLM 0.19
-#   generation enables APC for ordinary attention models but not hybrid
-#   Mamba/GDN models. PREFIX_CACHING=1 force-enables vLLM APC and is therefore
-#   experimental for Qwen3-Next/Qwen3.5 hybrid checkpoints.
+#   SGLang RadixAttention is on unless disabled, and the pinned vLLM 0.35
+#   generation enables APC by default for ordinary attention and hybrid
+#   Mamba/GDN models. PREFIX_CACHING=1 only makes the supported vLLM default
+#   explicit.
 #
 # SPECULATIVE_PROFILE (default: empty/off)
 #   Enable native speculative decoding only when the exact target checkpoint
@@ -477,8 +477,8 @@ build_prefix_caching_args() {
         vllm)
           if ! runtime_args_contain "--disable-prefix-caching" "$@" &&
              ! runtime_args_contain "--no-enable-prefix-caching" "$@"; then
-            # vLLM 0.19 (the pinned 26.04 image) uses BooleanOptionalAction,
-            # whose negative spelling is --no-enable-prefix-caching.
+            # vLLM uses BooleanOptionalAction, whose negative spelling is
+            # --no-enable-prefix-caching.
             PREFIX_CACHING_ARGS+=(--no-enable-prefix-caching)
           fi
           ;;
@@ -591,7 +591,13 @@ build_speculative_args() {
           )
           ;;
         vllm)
-          echo "Warning: SPECULATIVE_PROFILE=$profile requires DFlash support not present in the pinned vLLM 0.19 image; continuing without speculative decoding." >&2
+          local vllm_num_tokens="${SPECULATIVE_NUM_TOKENS:-15}"
+          SPECULATIVE_ARGS+=(
+            --speculative-config "{\"method\":\"dflash\",\"model\":\"$draft_model\",\"num_speculative_tokens\":$vllm_num_tokens}"
+          )
+          if [ -n "${KV_CACHE_DTYPE:-$DEFAULT_KV_CACHE_DTYPE}" ]; then
+            echo "Warning: vLLM DFlash requires BF16/auto KV cache; KV_CACHE_DTYPE quantization may prevent startup." >&2
+          fi
           ;;
         *)
           echo "Warning: SPECULATIVE_PROFILE=$profile has no $runtime translation; continuing without speculative decoding." >&2

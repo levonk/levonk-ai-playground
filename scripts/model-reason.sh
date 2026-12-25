@@ -42,9 +42,9 @@ configure_model() {
       VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS="${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-0}"
       # Native speculative decoding is deliberately off even though this GPTQ
       # checkpoint retains mtp.* tensors: Qwen3.5 MoE GPTQ/AWQ MTP drafter
-      # loading has unresolved quantized-expert shape/name bugs in the pinned
-      # vLLM generation. Re-enable only after validating the exact checkpoint
-      # on the pinned image; do not copy model-general's Qwen3-Next config.
+      # loading had unresolved quantized-expert shape/name bugs in vLLM 0.19.
+      # Re-enable only after validating the exact checkpoint on the pinned
+      # vLLM 0.35 image; do not copy model-general's Qwen3-Next config.
       ;;
     apple-silicon)
       # No MLX-converted Claude-4.6-Opus distillation known; use base Qwen3.5-35B-A3B.
