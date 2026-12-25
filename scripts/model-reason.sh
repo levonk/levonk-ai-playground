@@ -40,6 +40,11 @@ configure_model() {
       VLLM_USE_FLASHINFER_MOE_FP16="${VLLM_USE_FLASHINFER_MOE_FP16:-1}"
       # Disable CUDA graph memory profiling to avoid memory estimation issues
       VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS="${VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS:-0}"
+      # Native speculative decoding is deliberately off even though this GPTQ
+      # checkpoint retains mtp.* tensors: Qwen3.5 MoE GPTQ/AWQ MTP drafter
+      # loading has unresolved quantized-expert shape/name bugs in the pinned
+      # vLLM generation. Re-enable only after validating the exact checkpoint
+      # on the pinned image; do not copy model-general's Qwen3-Next config.
       ;;
     apple-silicon)
       # No MLX-converted Claude-4.6-Opus distillation known; use base Qwen3.5-35B-A3B.

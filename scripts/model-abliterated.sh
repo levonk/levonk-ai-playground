@@ -58,6 +58,14 @@ configure_model() {
       MODEL="${MODEL:-Huihui-Qwen3.8-27B-abliterated}"
       HOST_PORT="${HOST_PORT:-8008}"
       RUNTIME="${RUNTIME:-sglang}"
+      # This exact abliterated checkpoint preserves the base model's unquantized
+      # mtp.* tensors, so native EAGLE/MTP speculative decoding is available.
+      # Keep it for latency-sensitive use; set SPECULATIVE_PROFILE=off when
+      # optimizing high-concurrency aggregate throughput or when substituting a
+      # checkpoint whose weight index does not contain mtp.* entries.
+      if [ "$ACCT/$MODEL" = "huihui-ai/Huihui-Qwen3.8-27B-abliterated" ]; then
+        SPECULATIVE_PROFILE="${SPECULATIVE_PROFILE:-qwen3-5-mtp}"
+      fi
       ;;
     apple-silicon)
       ACCT="${ACCT:-mlx-community}"

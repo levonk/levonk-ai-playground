@@ -376,11 +376,214 @@ runtime_args_contain() {
   shift
   local arg
   for arg in "$@"; do
-    if [ "$arg" = "$needle" ]; then
+    if [ "$arg" = "$needle" ] || [[ "$arg" == "$needle="* ]]; then
       return 0
     fi
   done
   return 1
+}
+
+# =============================================================================
+# Prefix caching and speculative decoding profiles
+# =============================================================================
+# These helpers translate model capabilities into the correct flags for each
+# engine. Keep the model-specific decision in the model-*.sh launcher; keep
+# the engine-specific syntax here.
+#
+# PREFIX_CACHING (default: auto)
+#   Keep it enabled for multi-turn agents, shared system prompts, repeated repo
+#   or document prefixes, and batch jobs with common prompt prefixes. Disable
+#   it (PREFIX_CACHING=0) for randomized single-turn benchmarks, prefill/decode
+#   disaggregation paths that do not support cache reuse, or scheduler/cache
+#   debugging. The default `auto` preserves engine/model-specific support:
+#   SGLang RadixAttention is on unless disabled, while the pinned vLLM 0.19
+#   generation enables APC for ordinary attention models but not hybrid
+#   Mamba/GDN models. PREFIX_CACHING=1 force-enables vLLM APC and is therefore
+#   experimental for Qwen3-Next/Qwen3.5 hybrid checkpoints.
+#
+# SPECULATIVE_PROFILE (default: empty/off)
+#   Enable native speculative decoding only when the exact target checkpoint
+#   contains a compatible MTP/NEXTN draft head, the workload is latency-
+#   sensitive at low-to-moderate concurrency, and there is enough KV/state
+#   memory for draft verification. Do not enable it merely because the base
+#   architecture supports MTP: finetunes and quants can drop mtp.* tensors,
+#   and some quantized MoE MTP loaders are still broken. At high concurrency,
+#   benchmark before enabling — draft verification consumes batch capacity
+#   and can reduce aggregate throughput even while lowering single-stream
+#   latency.
+#
+#   Supported profiles:
+#     qwen3-next-mtp          embedded Qwen3-Next MTP head
+#     qwen3-5-mtp             embedded Qwen3.5/Qwen3.8-family MTP head
+#     qwen3-coder-next-dflash external DFlash draft for Qwen3-Coder-Next
+#                             (opt-in; not a native in-checkpoint head)
+#     qwen3-6-dflash         external DFlash draft for Qwen3.6 dense targets
+#                             (opt-in; not a native in-checkpoint head)
+#
+#   Tunables: SPECULATIVE_NUM_STEPS, SPECULATIVE_EAGLE_TOPK,
+#   SPECULATIVE_NUM_DRAFT_TOKENS (SGLang), SPECULATIVE_NUM_TOKENS (vLLM),
+#   and SPECULATIVE_DRAFT_MODEL for DFlash draft-checkpoint overrides.
+#
+# Bash cannot return arrays directly, so the builders populate these globals
+# immediately before each engine launcher assembles its command.
+PREFIX_CACHING_ARGS=()
+SPECULATIVE_ARGS=()
+
+build_prefix_caching_args() {
+  local runtime="$1"
+  shift
+  PREFIX_CACHING_ARGS=()
+
+  local setting
+  setting="$(printf '%s' "${PREFIX_CACHING:-auto}" | tr '[:upper:]' '[:lower:]')"
+  case "$setting" in
+    auto) return 0 ;;
+    1|true|yes|on)
+      case "$runtime" in
+        vllm)
+          if ! runtime_args_contain "--enable-prefix-caching" "$@" &&
+             ! runtime_args_contain "--disable-prefix-caching" "$@" &&
+             ! runtime_args_contain "--no-enable-prefix-caching" "$@"; then
+            PREFIX_CACHING_ARGS+=(--enable-prefix-caching)
+          fi
+          ;;
+        sglang)
+          # RadixAttention prefix caching is enabled unless explicitly disabled.
+          ;;
+      esac
+      ;;
+    0|false|no|off)
+      case "$runtime" in
+        vllm)
+          if ! runtime_args_contain "--disable-prefix-caching" "$@" &&
+             ! runtime_args_contain "--no-enable-prefix-caching" "$@"; then
+            # vLLM 0.19 (the pinned 26.04 image) uses BooleanOptionalAction,
+            # whose negative spelling is --no-enable-prefix-caching.
+            PREFIX_CACHING_ARGS+=(--no-enable-prefix-caching)
+          fi
+          ;;
+        sglang)
+          if ! runtime_args_contain "--disable-radix-cache" "$@"; then
+            PREFIX_CACHING_ARGS+=(--disable-radix-cache)
+          fi
+          ;;
+      esac
+      ;;
+    *)
+      echo "Error: PREFIX_CACHING must be 1, 0, or auto; got '${PREFIX_CACHING}'." >&2
+      exit 1
+      ;;
+  esac
+}
+
+build_speculative_args() {
+  local runtime="$1"
+  local target_model_path="$2"
+  shift 2
+  SPECULATIVE_ARGS=()
+
+  local profile
+  profile="$(printf '%s' "${SPECULATIVE_PROFILE:-}" | tr '[:upper:]' '[:lower:]')"
+  case "$profile" in
+    ""|none|off|false|0)
+      return 0
+      ;;
+  esac
+
+  # Explicit runtime arguments win over the profile translation. This keeps
+  # one-off benchmarks possible without editing the model script.
+  case "$runtime" in
+    sglang)
+      if runtime_args_contain "--speculative-algorithm" "$@" ||
+         runtime_args_contain "--speculative-algo" "$@"; then
+        return 0
+      fi
+      ;;
+    vllm)
+      if runtime_args_contain "--speculative-config" "$@"; then
+        return 0
+      fi
+      ;;
+  esac
+
+  local num_steps="${SPECULATIVE_NUM_STEPS:-3}"
+  local eagle_topk="${SPECULATIVE_EAGLE_TOPK:-1}"
+  local num_draft_tokens="${SPECULATIVE_NUM_DRAFT_TOKENS:-4}"
+  local num_tokens="${SPECULATIVE_NUM_TOKENS:-2}"
+
+  case "$profile" in
+    qwen3-next-mtp)
+      case "$runtime" in
+        sglang)
+          SPECULATIVE_ARGS+=(
+            --speculative-algorithm NEXTN
+            --speculative-draft-model-path "$target_model_path"
+            --speculative-num-steps "$num_steps"
+            --speculative-eagle-topk "$eagle_topk"
+            --speculative-num-draft-tokens "$num_draft_tokens"
+          )
+          ;;
+        vllm)
+          SPECULATIVE_ARGS+=(
+            --speculative-config "{\"method\":\"mtp\",\"num_speculative_tokens\":$num_tokens}"
+          )
+          ;;
+        *)
+          echo "Warning: SPECULATIVE_PROFILE=qwen3-next-mtp has no $runtime translation; continuing without speculative decoding." >&2
+          ;;
+      esac
+      ;;
+    qwen3-5-mtp)
+      case "$runtime" in
+        sglang)
+          SPECULATIVE_ARGS+=(
+            --speculative-algorithm EAGLE
+            --speculative-draft-model-path "$target_model_path"
+            --speculative-num-steps "$num_steps"
+            --speculative-eagle-topk "$eagle_topk"
+            --speculative-num-draft-tokens "$num_draft_tokens"
+          )
+          ;;
+        vllm)
+          SPECULATIVE_ARGS+=(
+            --speculative-config "{\"method\":\"mtp\",\"num_speculative_tokens\":$num_tokens}"
+          )
+          ;;
+        *)
+          echo "Warning: SPECULATIVE_PROFILE=qwen3-5-mtp has no $runtime translation; continuing without speculative decoding." >&2
+          ;;
+      esac
+      ;;
+    qwen3-coder-next-dflash|qwen3-6-dflash)
+      local default_draft_model
+      if [ "$profile" = qwen3-6-dflash ]; then
+        default_draft_model="z-lab/Qwen3.6-27B-DFlash"
+      else
+        default_draft_model="z-lab/Qwen3-Coder-Next-DFlash"
+      fi
+      local draft_model="${SPECULATIVE_DRAFT_MODEL:-$default_draft_model}"
+      case "$runtime" in
+        sglang)
+          SPECULATIVE_ARGS+=(
+            --speculative-algorithm DFLASH
+            --speculative-draft-model-path "$draft_model"
+            --speculative-num-draft-tokens "${SPECULATIVE_NUM_DRAFT_TOKENS:-16}"
+          )
+          ;;
+        vllm)
+          echo "Warning: SPECULATIVE_PROFILE=$profile requires DFlash support not present in the pinned vLLM 0.19 image; continuing without speculative decoding." >&2
+          ;;
+        *)
+          echo "Warning: SPECULATIVE_PROFILE=$profile has no $runtime translation; continuing without speculative decoding." >&2
+          ;;
+      esac
+      ;;
+    *)
+      echo "Error: unknown SPECULATIVE_PROFILE='$SPECULATIVE_PROFILE'." >&2
+      echo "Supported profiles: qwen3-next-mtp, qwen3-5-mtp, qwen3-coder-next-dflash, qwen3-6-dflash, off." >&2
+      exit 1
+      ;;
+  esac
 }
 
 preflight_tool_calling() {
@@ -553,10 +756,19 @@ run_sglang_container() {
   local otlp_endpoint="${OTLP_TRACES_ENDPOINT:-}"
   local kv_cache_dtype="${KV_CACHE_DTYPE:-$DEFAULT_KV_CACHE_DTYPE}"
 
+  build_prefix_caching_args sglang "${additional_args[@]}"
+  build_speculative_args sglang "$account/$model" "${additional_args[@]}"
+
   echo "Starting SGLang container for model: $account/$model"
   echo "Host Port: $host_port"
   echo "Tensor Parallel Size: $tensor_parallel_size"
   echo "Mem Fraction Static: $gpu_memory_utilization"
+  echo "Prefix Caching: ${PREFIX_CACHING:-auto} (RadixAttention default-on)"
+  if [ "${#SPECULATIVE_ARGS[@]}" -gt 0 ]; then
+    echo "Speculative Decoding: ${SPECULATIVE_PROFILE}"
+  else
+    echo "Speculative Decoding: (disabled)"
+  fi
   if [ -n "$kv_cache_dtype" ]; then
     echo "KV Cache Dtype: $kv_cache_dtype"
   else
@@ -616,6 +828,8 @@ run_sglang_container() {
     "${otel_args[@]}" \
     "${kv_args[@]}" \
     "${tool_args[@]}" \
+    "${PREFIX_CACHING_ARGS[@]}" \
+    "${SPECULATIVE_ARGS[@]}" \
     "${additional_args[@]}" \
     --model-path "$account/$model"
 }
@@ -641,10 +855,19 @@ run_vllm_container() {
   local otlp_endpoint="${OTLP_TRACES_ENDPOINT:-}"
   local kv_cache_dtype="${KV_CACHE_DTYPE:-$DEFAULT_KV_CACHE_DTYPE}"
 
+  build_prefix_caching_args vllm "${additional_args[@]}"
+  build_speculative_args vllm "$account/$model" "${additional_args[@]}"
+
   echo "Starting vLLM container for model: $account/$model"
   echo "Host Port: $host_port"
   echo "Tensor Parallel Size: $tensor_parallel_size"
   echo "GPU Memory Utilization: $gpu_memory_utilization"
+  echo "Prefix Caching: ${PREFIX_CACHING:-auto} (engine/model default)"
+  if [ "${#SPECULATIVE_ARGS[@]}" -gt 0 ]; then
+    echo "Speculative Decoding: ${SPECULATIVE_PROFILE}"
+  else
+    echo "Speculative Decoding: (disabled)"
+  fi
   echo "FlashInfer MoE FP16: $flashinfer_moe"
   echo "Memory Profiler CUDA Graphs: $memory_profiler_cuda"
   if [ -n "$kv_cache_dtype" ]; then
@@ -711,6 +934,8 @@ run_vllm_container() {
     "${otel_args[@]}" \
     "${kv_args[@]}" \
     "${tool_args[@]}" \
+    "${PREFIX_CACHING_ARGS[@]}" \
+    "${SPECULATIVE_ARGS[@]}" \
     "${additional_args[@]}" \
     --model "$account/$model"
 }

@@ -1,44 +1,63 @@
-# https://catalog.ngc.nvidia.com/orgs/nvidia/containers/vllm
+#!/usr/bin/env bash
 #
-source ~/.local/scripts/.env
+# Experimental Qwen3.6-27B + DFlash speculative-decoding runner.
+#
+# NVIDIA (DGX Spark GB10): Qwen/Qwen3.6-27B target (SGLang)
+#   - Uses z-lab/Qwen3.6-27B-DFlash as the external draft model.
+#   - DFlash is not an embedded MTP head: the target checkpoint is
+#     Qwen/Qwen3.6-27B and the drafter is a separate checkpoint.
+#   - Keep this enabled only for latency-sensitive low-concurrency use.
+#     Set SPECULATIVE_PROFILE=off for baseline measurements or high-concurrency
+#     throughput work.
+#   - The pinned vLLM 0.19 image does not support method=dflash, so SGLang is
+#     the supported runtime for this experiment.
+#
 
-# Authorize with hf
-if [ "x$HUGGING_FACE_HUB_TOKEN" != "x" ]; then
-	if command -v hf ; then
-		hf auth login --token "$HUGGING_FACE_HUB_TOKEN"
-	fi
-fi
-	
-# Prevent Out of Memory
-sync && echo 3 > /proc/sys/vm/drop_caches
+set -euo pipefail
 
-ACCT=z-lab
-MODEL=Qwen3.6-27B-DFlash
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../libexec/runner-lib.sh
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$REPO_ROOT/libexec/runner-lib.sh"
 
-MAX_CONTEXT_LEGNTH=256000 # 264kb
+configure_model() {
+  local system
+  system="$(detect_system)"
+  echo "Detected system: $system"
 
-LOCAL_CACHE_DIR=/root/.cache
-CONTAINER_CACHE_DIR=/root/.cache
-docker run -it --gpus all -p 8000:8000 \
-	--ipc=host --ulimit memlock=-1 --ulimit stack=67108864 \
-	-v $LOCAL_CACHE_DIR/huggingface:$CONTAINER_CACHE_DIR/huggingface \
-	-v $LOCAL_CACHE_DIR/torch:$CONTAINER_CACHE_DIR/torch \
-	-v $LOCAL_CACHE_DIR/torch_extensions:$CONTAINER_CACHE_DIR/torch_extensions \
-	-v $LOCAL_CACHE_DIR/vllm:$CONTAINER_CACHE_DIR/vllm \
-	-v $LOCAL_CACHE_DIR/flashinfer:$CONTAINER_CACHE_DIR/flashinfer \
-	-e HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN:-hf_YOUR_TOKEN} \
-	--name $MODEL \
-       	nvcr.io/nvidia/vllm:26.04-py3 \
-	python3 -m vllm.entrypoints.openai.api_server \
-	--trust-remote-code \
-	--tensor-parallel-size 1 \
-	--gpu-memory-utilization 0.90 \
-	--attention-backend flash_attn \
-	--max-num-batched-tokens 32768 \
-	--max-model-len ${MAX_CONTEXT_LENGTH:-256000} \
-	--speculative-config '{"method": "dflash", "model": "$ACCT/$MODEL", "num_speculative_tokens": 15}' \
-	--model $ACCT/$MODEL
-	
-# --quantization awq \
-# google/gemma-4-31B-it
+  case "$system" in
+    nvidia)
+      ACCT="${ACCT:-Qwen}"
+      MODEL="${MODEL:-Qwen3.6-27B}"
+      HOST_PORT="${HOST_PORT:-8014}"
+      RUNTIME="${RUNTIME:-sglang}"
+      GPU_MEMORY_UTILIZATION="${GPU_MEMORY_UTILIZATION:-0.75}"
+      if [ "$RUNTIME" = sglang ] && [ "$ACCT/$MODEL" = "Qwen/Qwen3.6-27B" ]; then
+        SPECULATIVE_PROFILE="${SPECULATIVE_PROFILE:-qwen3-6-dflash}"
+      elif [ "$RUNTIME" = vllm ]; then
+        echo "Warning: DFlash requires SGLang with the pinned images; RUNTIME=vllm starts the target without speculative decoding." >&2
+      fi
+      ;;
+    *)
+      echo "Error: Qwen3.6-27B DFlash is currently supported only on NVIDIA/SGLang." >&2
+      echo "Set SYSTEM=nvidia or ACCT/MODEL/RUNTIME manually for experiments." >&2
+      exit 1
+      ;;
+  esac
+}
 
+main() {
+  load_env
+  configure_model
+  check_prerequisites
+  setup_huggingface
+  clear_caches
+  stop_existing_container "$MODEL"
+
+  # Leave attention-backend selection to SGLang's GB10/SM100 model overrides.
+  # Do not force ReplaySSM here: it conflicts with the extra_buffer radix-cache
+  # strategy used for prefix reuse on hybrid linear-attention models.
+  run_container "$ACCT" "$MODEL" "$HOST_PORT"
+}
+
+main "$@"
